@@ -20,7 +20,8 @@ import { BANK_INTENTS } from "../answers/bank.js";
 import { countryOfLocations, locationTier } from "../jobs/hardFilters.js";
 import type { Job } from "../jobs/normalize.js";
 import { withDistinctLabels, type DumpedField, type FieldsDump, type FillPlan, type PlannedField } from "./fields.js";
-import { documentPolicy, documentsFor, tailorJob } from "../documents/tailor.js";
+import { documentPolicy, documentsFor, tailorJob, TailoringRefused } from "../documents/tailor.js";
+import { REVIEW_REQUIRED, resumeUploadProblem } from "../documents/guard.js";
 import { loadQueue } from "../jobs/queue.js";
 
 const NONE = "__none__";
@@ -400,19 +401,28 @@ async function mapFormFresh(jev: JevClient, profile: Profile, job: Job, dump: Fi
   // and a cover letter is written when the form has a box for one, as a file or as text.
   const coverBox = dump.fields.some((f) => COVER_LABEL.test(`${f.label} ${f.name} ${f.hint}`));
   const policy = documentPolicy();
-  let docs = documentsFor(job.id, profile);
+  const entry = loadQueue().entries.find((e) => e.job.id === job.id) ?? null;
+  let docs = documentsFor(job.id, profile, entry ?? undefined);
   if ((policy.resume && !docs) || (policy.cover && coverBox && !docs?.coverText)) {
-    const entry = loadQueue().entries.find((e) => e.job.id === job.id);
-    if (entry) {
+    if (!entry) {
+      if (policy.resume) throw new TailoringRefused(`${REVIEW_REQUIRED}: no tailored resume could be written, the job is not in the queue`);
+    } else {
       try {
         docs = await tailorJob(profile, entry, { cover: policy.cover && coverBox });
       } catch (err) {
-        // A draft the truth gate refused, or a print that failed, is no reason to skip the job: the profile's own resume goes.
-        console.log(`   tailored documents not used: ${err instanceof Error ? err.message : String(err)}. Sending the profile's resume instead.`);
-        docs = null;
+        // A cover letter that could not be written is no reason to hold the job: the resume is written on its own.
+        // A resume that could not be written, or failed validation, is: the master resume is never sent in its place.
+        if (!policy.resume) docs = null;
+        else if (policy.cover && coverBox && !(err instanceof TailoringRefused && err.report)) {
+          console.log(`   cover letter not written: ${err instanceof Error ? err.message : String(err)}`);
+          docs = await tailorJob(profile, entry, { cover: false }).catch((e: unknown) => {
+            throw new TailoringRefused(`${REVIEW_REQUIRED}: the tailored resume could not be used: ${e instanceof Error ? e.message : String(e)}`);
+          });
+        } else throw new TailoringRefused(`${REVIEW_REQUIRED}: the tailored resume could not be used: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
+  if (policy.resume && !docs) throw new TailoringRefused(`${REVIEW_REQUIRED}: there is no validated tailored resume for this job`);
   const coverText = policy.cover ? (docs?.coverText ?? null) : null;
   dump.fields.forEach((f) => {
     if (f.kind !== "textarea" || resolvedInCode.has(f.id) || !coverText || !COVER_LABEL.test(`${f.label} ${f.name} ${f.hint}`)) return;
@@ -441,6 +451,11 @@ async function mapFormFresh(jev: JevClient, profile: Profile, job: Job, dump: Fi
   const wants = fileBoxes.map(fileBoxWants);
   // A box that names no document is the resume box only when no other box on the form asks for the resume.
   const unnamedResume = wants.includes("resume") ? -1 : wants.indexOf("unnamed");
+  // The resume written for this job is attached only when it is this job's own, as validated: never another job's file.
+  if (policy.resume && docs) {
+    const problem = resumeUploadProblem(job.id, docs.resume, { tailored: true, master: profile.resume.path });
+    if (problem) throw new TailoringRefused(`${REVIEW_REQUIRED}: ${problem}`);
+  }
   fileBoxes.forEach((f, i) => {
     const want = i === unnamedResume ? "resume" : wants[i];
     // The one transcript on file is the undergraduate one unless the profile holds a graduate degree.

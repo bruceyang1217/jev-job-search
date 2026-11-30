@@ -74,6 +74,8 @@ export const PATHS = {
   documents: path.join(ROOT, "documents", "tailored"),
   /** The person's own files, at the top of the project: the resume to send, a transcript, and the tailored pairs under tailored/. */
   documentsDir: path.join(ROOT, "documents"),
+  /** The person's decisions on the documents for each job: approved or rejected, and for which file (by its SHA-256). */
+  approvals: path.join(ROOT, "data", "approvals.json"),
   browserScripts: path.join(ROOT, "src", "forms"),
 } as const;
 
@@ -437,6 +439,21 @@ export const DOCUMENTS = {
   /** The longest a cover letter sentence may run, in words, and the longest letter. People write short. */
   maxSentenceWords: 28,
   maxLetterWords: 260,
+  /** Times a writer reply that is not the JSON shape asked for is sent back with the error, before the job is set aside. */
+  schemaRetries: 2,
+  /**
+   * Tools, languages and frameworks a resume line may name. Matched in any case, so "pytorch" in a
+   * bullet is caught like "PyTorch": a term here that the profile never mentions is a claim the
+   * candidate did not make. The capitalized-word check catches the rest.
+   */
+  techTerms: [
+    "python", "java", "javascript", "typescript", "c++", "c#", "golang", "rust", "kotlin", "swift", "scala", "matlab", "verilog", "vhdl", "cuda", "sql", "bash",
+    "pytorch", "tensorflow", "keras", "jax", "scikit-learn", "sklearn", "xgboost", "lightgbm", "opencv", "numpy", "pandas", "huggingface", "transformers", "langchain", "llamaindex", "onnx", "tensorrt", "openvino", "mlflow", "kubeflow", "airflow", "spark", "hadoop", "ray",
+    "ros", "ros2", "gazebo", "slam", "lidar", "yolo", "detectron2", "mmdetection",
+    "docker", "kubernetes", "terraform", "aws", "gcp", "azure", "sagemaker", "lambda", "kafka", "redis", "postgresql", "mongodb", "graphql", "react", "node.js", "django", "flask", "fastapi",
+  ],
+  /** The section headings a resume must show, matched without case in the PDF's text. A template that names them otherwise still contains these words. */
+  requiredSections: ["experience", "education", "skills"],
   /** Words that may be capitalized in a sentence without being a claim about the candidate. */
   plainWords: ["I", "A", "An", "The", "My", "In", "At", "On", "For", "With", "And", "As", "To", "Of", "This", "That", "It", "We", "You", "Your", "Our", "If", "When", "While", "After", "Before", "Over", "Since", "Through", "Then", "There", "Here", "What", "Which", "Who", "How", "Why", "Yes", "No", "Dear", "Hi", "Hello", "Sincerely", "Best", "Regards", "Thank", "Thanks", "Team", "Hiring", "Manager", "Regarding", "Re"],
 } as const;
@@ -585,6 +602,20 @@ export const STORE = {
 } as const;
 
 /** The dashboard: a page on your own machine that reads the records and lets you change a status by hand. */
+/**
+ * How far a run may go on its own (`src/run/mode.ts`). DRY_RUN rehearses and sends nothing.
+ * REVIEW, the default, fills and verifies, and sends a form only after the person approved the
+ * exact resume file that is attached to it. AUTO sends without that approval, and stays off until
+ * `autoEnabled` is turned on here after the whole workflow has passed its tests on real forms.
+ */
+export const AUTOMATION = {
+  defaultMode: "REVIEW",
+  autoEnabled: false,
+  /** Boards that are never filled by the tool: their own apply flows (Easy Apply, Indeed Apply) need an authorized integration, and the tool has none. */
+  neverAutomateHosts: ["linkedin.com", "indeed.com"],
+  neverAutomateAts: ["linkedin", "indeed"],
+} as const;
+
 export const REPORT = {
   port: 4545,
   /** The statuses the page lets a person set, in the order they are offered. */

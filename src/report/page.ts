@@ -39,6 +39,8 @@ export function reportPage(snapshot: Report | null, token = ""): string {
   .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; padding: 7px 14px; border-radius: 8px; cursor: pointer; font: inherit; margin: 8px 8px 0 0; } .btn.quiet { background: none; color: var(--accent); } .btn:disabled { opacity: .5; cursor: default; }
   .line { font-size: 20px; font-weight: 600; margin: 4px 0 12px; } h2 { font-size: 15px; margin: 22px 0 10px; } .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 20px; } .grid2 label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
   .note { color: var(--muted); font-size: 13px; } .warn { color: var(--warn); }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; } pre.md { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 420px; overflow: auto; margin: 6px 0; }
+  .d-add { color: var(--good); } .d-del { color: var(--warn); text-decoration: line-through; } .d-same { color: var(--muted); } .chk { font-size: 13px; margin: 2px 0; } .chk.bad { color: var(--warn); } .kw { display: inline-block; font-size: 12px; padding: 1px 8px; margin: 2px; border-radius: 999px; background: var(--line); } .kw.miss { background: color-mix(in srgb, var(--warn) 20%, transparent); }
   @media (max-width: 700px) { header, main { padding-left: 16px; padding-right: 16px; } .bar { grid-template-columns: 100px 1fr 32px; } }
 </style></head>
 <body>
@@ -61,6 +63,7 @@ export function reportPage(snapshot: Report | null, token = ""): string {
     <table id="table"><thead></thead><tbody></tbody></table>
   </section>
   <section class="screen" id="s-auto"><div id="auto"></div></section>
+  <section class="screen" id="s-resumes"><div id="resumes"></div></section>
 </main>
 ${embedded}
 <script>
@@ -80,8 +83,8 @@ ${embedded}
     { key: "all", label: "Everything", keep: () => true },
   ];
   const TOKEN = ${JSON.stringify(token)};
-  const SCREENS = live ? [["today", "Today"], ["needs", "Needs you"], ["apps", "Applications"], ["auto", "Automation"]] : [["today", "Today"], ["apps", "Applications"]];
-  let data = null, needs = null, auto = null, screen = "today", tab = "applied", sortKey = "applied_on", sortDir = -1, q = "";
+  const SCREENS = live ? [["today", "Today"], ["needs", "Needs you"], ["resumes", "Resume review"], ["apps", "Applications"], ["auto", "Automation"]] : [["today", "Today"], ["apps", "Applications"]];
+  let resumes = [], data = null, needs = null, auto = null, screen = "today", tab = "applied", sortKey = "applied_on", sortDir = -1, q = "";
   const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-jev-token": TOKEN }, body: JSON.stringify(body) });
   const needCount = () => needs ? needs.waiting.length + needs.questions.length + needs.unconfirmed.length + needs.mail.length : 0;
   function renderNav() {
@@ -115,6 +118,28 @@ ${embedded}
       "<div><label>What it says</label><select data-mkind>" + Object.entries(KINDS).map(([k, l]) => '<option value="' + k + '"' + (k === m.kind ? " selected" : "") + ">They " + l + "</option>").join("") + "</select></div></div>" +
       '<button class="btn" data-mail-ok="' + esc(m.id) + '">Save</button><button class="btn quiet" data-mail-no="' + esc(m.id) + '">Not about an application</button></div>');
     $("#needs").innerHTML = out.join("");
+  }
+  function renderResumes() {
+    const el = $("#resumes"); if (!el) return;
+    if (!resumes.length) { el.innerHTML = '<p class="note">No tailored resumes yet. Each run writes one per job before the form is filled, or run: npx jev tailor &lt;id&gt;</p>'; return; }
+    const waiting = resumes.filter((r) => r.validation.ok && !(r.decision && r.decision.current)).length;
+    el.innerHTML = '<p class="note">' + waiting + " resume" + (waiting === 1 ? "" : "s") + " wait for your decision. In REVIEW mode a form is sent only with a resume you approved here; a rejected one is never sent.</p>" + resumes.map((r) => {
+      const d = r.decision && r.decision.current ? r.decision.decision : null;
+      const badge = !r.validation.ok ? '<span class="status needs">failed validation</span>' : d === "approved" ? '<span class="status applied">approved</span>' : d === "rejected" ? '<span class="status needs">rejected</span>' : '<span class="status">waiting for you</span>';
+      const kw = (r.keywords.covered || []).map((k) => '<span class="kw">' + esc(k) + "</span>").join("") + (r.keywords.missing || []).map((k) => '<span class="kw miss" title="the posting asks for it and your profile does not say it">' + esc(k) + "</span>").join("");
+      const checks = r.validation.checks.map((c) => '<div class="chk' + (c.ok ? "" : " bad") + '">' + (c.ok ? "\u2713 " : "\u2717 ") + esc(c.id) + ": " + esc(c.detail) + "</div>").join("");
+      const diff = r.diff.map((x) => '<div class="d-' + x.op + '">' + (x.op === "add" ? "+ " : x.op === "del" ? "- " : "  ") + esc(x.text) + "</div>").join("");
+      return '<div class="item" data-resume="' + esc(r.id) + '"><h4>' + esc(r.company) + " | " + esc(r.title) + " " + badge + "</h4>" +
+        '<p class="note"><a href="' + esc(r.link) + '" target="_blank" rel="noopener">posting</a> \u00b7 match ' + (r.score === null ? "?" : Number(r.score).toFixed(2)) + " \u00b7 application: " + esc(r.status) + "</p>" +
+        (kw ? "<p>" + kw + "</p>" : "") +
+        (r.requirements.required.length ? '<p class="note">Requires: ' + esc(r.requirements.required.join("; ")) + "</p>" : "") +
+        '<div class="cols"><div><b>Tailored resume</b> <a href="/api/resume-pdf?id=' + encodeURIComponent(r.id) + '" target="_blank" rel="noopener">open the PDF</a><pre class="md">' + esc(r.preview) + "</pre></div>" +
+        '<div><b>Changes from your master resume</b><pre class="md">' + (diff || "no changes") + "</pre></div></div>" +
+        "<p><b>Validation</b></p>" + checks +
+        '<p class="note">PDF ' + esc((r.pdf.sha256 || "not written").slice(0, 16)) + "\u2026 \u00b7 written " + esc(new Date(r.pdf.generatedAt).toLocaleString()) + " by " + esc(r.pdf.writer) + (r.used ? " \u00b7 sent with " + esc(r.used.sha256.slice(0, 16)) + "\u2026 on " + esc(r.used.at.slice(0, 10)) : "") + "</p>" +
+        (r.validation.ok ? '<button class="btn" data-review="approved" data-id="' + esc(r.id) + '" data-sha="' + esc(r.pdf.sha256 || "") + '">Approve</button>' : "") +
+        '<button class="btn quiet" data-review="rejected" data-id="' + esc(r.id) + '" data-sha="' + esc(r.pdf.sha256 || "") + '">Reject</button><span class="saved" id="saved-r-' + esc(r.id) + '"></span></div>';
+    }).join("");
   }
   const list = (v) => (v || []).join(", ");
   function renderAuto() {
@@ -198,6 +223,7 @@ ${embedded}
     const nav = t.closest("[data-screen]"); if (nav) { screen = nav.dataset.screen; renderNav(); return; }
     const b = t.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); return; }
     const th = t.closest("[data-sort]"); if (th) { if (sortKey === th.dataset.sort) sortDir = -sortDir; else { sortKey = th.dataset.sort; sortDir = 1; } render(); return; }
+    const rv = t.closest("[data-review]"); if (rv) { await act("/api/resume-review", { id: rv.dataset.id, decision: rv.dataset.review, sha: rv.dataset.sha }, "saved-r-" + rv.dataset.id); return; }
     const show = t.closest("[data-show]"); if (show) { const r = await post("/api/show", { id: show.dataset.show }); const ok = r.ok && (await r.json()).ok; show.textContent = ok ? "It is in front now" : "Its window is closed"; return; }
     const set = t.closest("[data-set]"); if (set) { await act("/api/status", { id: set.dataset.set, status: set.dataset.to, was: "submission_unknown" }); return; }
     const ans = t.closest("[data-answer]");
@@ -220,8 +246,8 @@ ${embedded}
   $("#q").addEventListener("input", (e) => { q = e.target.value; render(); });
   async function load() {
     data = live ? await (await fetch("/api/data")).json() : JSON.parse(embedded.textContent);
-    if (live) { needs = await (await fetch("/api/needs")).json(); auto = await (await fetch("/api/automation")).json(); }
-    render(); renderNeeds(); renderAuto(); renderNav();
+    if (live) { needs = await (await fetch("/api/needs")).json(); auto = await (await fetch("/api/automation")).json(); resumes = await fetch("/api/resumes").then((r) => (r.ok ? r.json() : []), () => []); }
+    render(); renderNeeds(); renderAuto(); renderResumes(); renderNav();
   }
   load();
 })();

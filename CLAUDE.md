@@ -21,7 +21,7 @@ doctor` says what is in place and what to do next.
   field cannot be answered truthfully from the profile, the job is marked
   `needs_review`, not answered.
 - **No PII in git.** `data/profile.json`, `data/bank.json`,
-  `data/voice.local.md`, the resume, `applications/all.csv`, `applications/applied.csv`,
+  `data/voice.local.md`, the resume, `data/approvals.json`, `applications/all.csv`, `applications/applied.csv`,
   `applications/manual.csv`, `data/memory.json`, `data/knowledge.json`,
   `data/queue.json` and its `.bak` copy, `data/accounts.json`, `data/gmail.json` and everything
   under `data/cache/` and `data/runs/` are git-ignored. `knowledge/sites.json` is tracked on purpose: it holds site
@@ -37,10 +37,19 @@ doctor` says what is in place and what to do next.
   resume always hold it.
 - **The right file in the right box.** A file box gets the resume only when
   it asks for the resume (`fileBoxWants`). A box that asks for a transcript
-  or anything else is never given the resume. A tailored resume or cover
-  letter (`src/documents/`) is used only when the run asked for it, and only
-  after `unsupportedClaims` found nothing in it that the profile does not
-  say. Never loosen that check to get a document through.
+  or anything else is never given the resume. A tailored resume is written
+  for every job unless the run says `--plain`, and is used only after the
+  ResumeValidator (`src/documents/validate.ts`, which runs
+  `unsupportedClaims`) passed it, and only in its own job's folder with the
+  hash it passed with (`resumeUploadProblem`). One that fails sets the job
+  aside as `REVIEW_REQUIRED`; the master resume is never sent in its place.
+  A cover letter is used only when the run asked for it. Never loosen these
+  checks to get a document through.
+- **REVIEW is the default mode.** `submitGate` (`src/run/mode.ts`) lets Submit
+  be clicked only for a resume the person approved, by its SHA-256, from
+  `jev review` or the dashboard. A rejected resume is never sent. AUTO stays
+  off (`AUTOMATION.autoEnabled`) until the person turns it on after the whole
+  workflow passed its tests. You never approve a resume for them.
 - **Sign in only where the person set it up.** A password is typed by
   `ensureSignedIn` (`src/accounts/auth.ts`) and nothing else: only into a
   box an adapter names, only while the tab is on an origin the account

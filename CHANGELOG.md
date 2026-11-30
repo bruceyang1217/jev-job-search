@@ -12,6 +12,36 @@ changed for a person using the tool and what changed for a contributor.
 ## [Unreleased]
 
 ### Added
+- A resume written for every job by default. Each run reads the posting,
+  writes the resume from the profile, validates it and prints it before the
+  form is opened; `--plain` sends the profile's own file. The ResumeValidator
+  (`src/documents/validate.ts`) checks the facts against the profile (numbers,
+  tools in any case, employers, titles, projects), the name, contact,
+  education and dates, that the PDF exists and its text reads back, the
+  sections, the page limit, clipped lines, and that the file is the job's
+  own. Each job's folder keeps `resume.pdf`, `resume.md`, `jd.txt`,
+  `validation.json` and `metadata.json` with the posting and profile
+  fingerprints and the PDF's SHA-256; a changed posting or master resume
+  writes a new one.
+- REVIEW mode, the default: a form is sent only with a resume the person
+  approved, by its hash (`npx jev review <id> --approve`, or the dashboard's
+  new Resume review screen with the JD keywords, the resume, the changes from
+  the master version and the validation report). DRY_RUN is `--dry`. AUTO is
+  off until `AUTOMATION.autoEnabled`. The resume an application went out
+  with is recorded in the queue (`resumeUsed`).
+- JSON mode for resumes on an OpenAI-compatible writer such as DeepSeek
+  (`WRITER_JSON_MODE=off` leaves it out), a schema retry for a reply in the
+  wrong shape, and a `Writer JSON` check in `doctor --online`.
+- `scripts/demo-dry-run.ts`: posting to tailored resume to upload on a
+  sample board on localhost, stopping at review. Nothing is sent.
+
+### Changed
+- A tailored resume that cannot be written or does not pass validation now
+  sets the job aside as `REVIEW_REQUIRED` instead of sending the profile's
+  resume. LinkedIn and Indeed postings are never taken by a run.
+- The truth gate reads a decimal ("0.82") as the profile writes it.
+- The daily policy writes a tailored resume by default.
+
 - JEV through TypeSafe's own API. Put `TYPESAFE_API_KEY` in `.env` instead
   of `OPENROUTER_API_KEY` and every JEV call goes to TypeSafe, on the same
   model (`jev-1.13.0`) at the same price. With both keys, TypeSafe is used;

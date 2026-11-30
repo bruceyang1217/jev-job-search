@@ -68,6 +68,7 @@ export function checkTemplate(resumeHtml: string, coverHtml: string | null): str
 
 /** A sample pair from the example profile, to prove a template renders and fits. */
 const SAMPLE: Tailored = {
+  requirements: { required: [], preferred: [] },
   headline: "Software Engineer Intern",
   summary: "A short summary written for the posting, three sentences long at most, that says what the candidate built and why it fits.",
   skills: ["TypeScript", "React", "Node.js", "PostgreSQL", "Python", "Git"],

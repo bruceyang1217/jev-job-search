@@ -18,6 +18,11 @@ import { currentRun, withStore, writeAtomic } from "../util/store.js";
 import { buildReport, StatusChange } from "./data.js";
 import { buildNeeds, saveAnswers, showForm, Stale } from "./needs.js";
 import { reportPage } from "./page.js";
+import { buildResumeReview } from "./resumes.js";
+import { loadProfile, type Profile } from "../profile/schema.js";
+import { decide, folderFor, readMetadata } from "../documents/versions.js";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 /** Applies one change from the page: the queue entry and the record row both move. A job a live run is working on is refused. */
 export function applyStatusChange(c: StatusChange, files: { queue?: string; rows?: string } = {}): { company: string; title: string } {
@@ -101,6 +106,31 @@ export function hasToken(req: Pick<IncomingMessage, "headers">, token: string): 
 
 const Answers = z.object({ id: z.string().min(1).max(64), answers: z.array(z.object({ question: z.string().min(1).max(700), answer: z.string().min(1).max(4000), remember: z.boolean().default(false) })).min(1).max(30) });
 const Show = z.object({ id: z.string().min(1).max(64) });
+const ResumeReview = z.object({ id: z.string().regex(/^[\w.-]{1,64}$/), decision: z.enum(["approved", "rejected"]), sha: z.string().regex(/^[0-9a-f]{64}$/), note: z.string().max(500).optional() });
+
+const profileOrNull = (): Profile | null => {
+  try {
+    return loadProfile();
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Records the person's decision on one job's tailored resume, from the page. Only a resume that
+ * passed validation can be approved, and only the file the page was showing (its hash) is decided on.
+ */
+export function reviewResume(r: z.infer<typeof ResumeReview>, o: { root?: string; approvals?: string } = {}) {
+  const dir = folderFor(r.id, o.root);
+  const meta = dir ? readMetadata(dir) : null;
+  if (!dir || !meta || meta.jobId !== r.id) throw new Stale("there is no tailored resume for this job any more. Reload the page.");
+  if (r.decision === "approved" && !meta.validation.ok) throw new Stale("this resume did not pass validation and cannot be approved");
+  try {
+    return decide(r.id, r.decision, path.join(dir, "resume.pdf"), { expectSha: r.sha, ...(r.note ? { note: r.note } : {}), ...(o.approvals ? { file: o.approvals } : {}) });
+  } catch (err) {
+    throw new Stale(err instanceof Error ? err.message : String(err));
+  }
+}
 const Schedule = z.object({ on: z.boolean(), at: z.string().max(5).optional() });
 const MailAnswer = z.object({ id: z.string().min(1).max(128), jobId: z.string().max(64).optional(), kind: ReplyKind.optional() });
 
@@ -118,6 +148,16 @@ export function startReportServer(port: number = REPORT.port): Promise<string> {
         if (url.pathname === "/api/data") return json(res, { ...buildReport(loadRows()), run: currentRun() });
         if (url.pathname === "/api/needs") return json(res, buildNeeds(loadQueue().entries));
         if (url.pathname === "/api/automation") return json(res, automation());
+        if (url.pathname === "/api/resumes") return json(res, buildResumeReview(profileOrNull(), loadQueue().entries));
+        if (url.pathname === "/api/resume-pdf") {
+          // Only a tailored resume, found by its job id, is ever served: no path comes from the request.
+          const id = url.searchParams.get("id") ?? "";
+          const dir = /^[\w.-]{1,64}$/.test(id) ? folderFor(id) : null;
+          const file = dir ? path.join(dir, "resume.pdf") : "";
+          if (!file || !existsSync(file)) return send(res, 404, "text/plain", "not found");
+          res.writeHead(200, { "content-type": "application/pdf", "cache-control": "no-store", "content-disposition": "inline" });
+          return res.end(readFileSync(file));
+        }
         return send(res, 404, "text/plain", "not found");
       }
       if (req.method !== "POST") return send(res, 405, "text/plain", "not allowed");
@@ -140,6 +180,13 @@ export function startReportServer(port: number = REPORT.port): Promise<string> {
         if (!p.success) return bad(p.error);
         const saved = saveAnswers(p.data.id, p.data.answers);
         console.log(`${saved.company} | ${saved.title} → answered, back in the queue${saved.kept ? ` (${saved.kept} kept for other forms)` : ""}`);
+        return json(res, { ok: true });
+      }
+      if (url.pathname === "/api/resume-review") {
+        const p = ResumeReview.safeParse(body);
+        if (!p.success) return bad(p.error);
+        const a = reviewResume(p.data);
+        console.log(`${p.data.id} → resume ${a.decision}`);
         return json(res, { ok: true });
       }
       if (url.pathname === "/api/show") {

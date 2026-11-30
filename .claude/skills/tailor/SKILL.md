@@ -13,21 +13,37 @@ The CLI does the writing. Run from the repo root:
 npx jev tailor <job id> [<job id> ...] [--cover] [--fresh] [--open]
 ```
 
-It asks the writer for a one-page resume (and, with `--cover`, a one-page
-cover letter) built from the profile and the posting, checks every number
-and every capitalized name in the draft against the profile, renders the
-PDFs through the runner's own Chrome, and keeps them in
-`documents/tailored/<Company>_<Role>_<job id>/`: `resume.pdf`, `resume.md`, `cover.pdf`,
-`tailored.json`.
+It asks the writer to read the posting (required and preferred
+qualifications), then write a one-page resume (and, with `--cover`, a
+one-page cover letter) from the profile: skills and projects reordered for
+the posting, bullets rewritten for clarity with no new number, tool or
+outcome. A reply that is not the JSON shape asked for is sent back with the
+error (`DOCUMENTS.schemaRetries`). The PDF is printed by the runner's own
+Chrome and then checked by the ResumeValidator (`src/documents/validate.ts`):
+facts against the profile (numbers, tools in any case, employers, titles,
+projects), name, contact, education and dates, that the PDF exists and its
+text can be read back, the sections, the page limit, that no line was
+clipped, and that it is this job's file. Everything is kept in
+`documents/tailored/<Company>_<Role>_<job id>/`: `resume.pdf`, `resume.md`,
+`jd.txt`, `validation.json`, `metadata.json` (job, posting and profile
+fingerprints, writer, validation result, the PDF's SHA-256), `tailored.json`.
 
-A job id comes from `queue` or `log`. A draft that claims what the profile
-does not say is refused with the claims named; fix the profile with
-`/profile` if the claim is true, and run again.
+A job id comes from `queue` or `log`. A resume that fails validation is kept
+on disk with its report and never used: the job is set aside as
+`REVIEW_REQUIRED`. Fix the profile with `/profile` if a claim is true, and
+run again with `--fresh`. A changed posting or profile writes a new one by
+itself. The master resume is never written over.
 
 ## Using the documents in an application
 
-- `apply --tailor` writes the resume for each job and attaches it instead of
-  the profile's resume file.
+- Every `apply` writes and validates the resume for each job before its form
+  is opened, and attaches that one. `--plain` sends the profile's own resume
+  file instead. A tailored resume that cannot be written is never replaced
+  by the master one: the job goes to the person as `REVIEW_REQUIRED`.
+- In REVIEW mode (the default) a form is sent only after the person approved
+  the exact file: `npx jev review` lists them, `npx jev review <id> --approve`
+  or `--reject` decides, and the dashboard's Resume review screen does the
+  same. A rejected resume is never sent, in any mode.
 - `apply --cover` also writes a cover letter wherever a form has a box for
   one, and uploads it or pastes it. Without `--cover`, a form that requires a
   cover letter is still skipped, as the profile says.

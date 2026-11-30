@@ -5,7 +5,7 @@
  * the candidate did not make, and the document is refused. The method follows the drafter and
  * verifier workflow of MadsLorentzen/ai-job-search (MIT), redone here in code against the profile.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { DOCUMENTS, PATHS } from "../config.js";
@@ -15,6 +15,9 @@ import type { QueueEntry } from "../jobs/queue.js";
 import type { Profile } from "../profile/schema.js";
 import { hashOf } from "../util/cache.js";
 import { coverHtml, prettyMonth, printPdf, resumeHtml } from "./render.js";
+import { sha256 } from "./pdfText.js";
+import { failures, unsupportedEntries, unsupportedTools, validateResume, type ValidationReport } from "./validate.js";
+import { folderFor, jdFingerprint, jdText, masterFingerprint, readMetadata, type Metadata } from "./versions.js";
 
 export const Tailored = z.object({
   /** One line under the name: the role the candidate is applying for, in the posting's words. */
@@ -30,13 +33,29 @@ export const Tailored = z.object({
   /** The posting's keywords the resume now carries, and the ones the profile cannot support. */
   keywordsCovered: z.array(z.string()).default([]),
   keywordsMissing: z.array(z.string()).default([]),
+  /** The posting read as a hiring manager would: what it requires and what it would like. */
+  requirements: z.object({ required: z.array(z.string()).default([]), preferred: z.array(z.string()).default([]) }).default({ required: [], preferred: [] }),
 });
 export type Tailored = z.infer<typeof Tailored>;
 
-export type Documents = { dir: string; resume: string; cover: string | null; coverText: string | null; json: string };
+export type Documents = { dir: string; resume: string; cover: string | null; coverText: string | null; json: string; meta?: Metadata };
 
-/** What this run wants: a resume written per job, and a cover letter wherever a form has a box for one. Off unless asked. */
-let policy = { resume: false, cover: false };
+/**
+ * A tailored resume that could not be written, or was written and did not pass the validator. The
+ * job is set aside for the person (REVIEW_REQUIRED); the master resume is never sent in its place.
+ */
+export class TailoringRefused extends Error {
+  constructor(
+    message: string,
+    readonly report: ValidationReport | null = null,
+    readonly dir: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
+/** What this run wants: a resume written per job, and a cover letter wherever a form has a box for one. A tailored resume is the default; --plain turns it off. */
+let policy = { resume: true, cover: false };
 export const documentPolicy = () => policy;
 export const setDocumentPolicy = (p: { resume: boolean; cover: boolean }) => {
   policy = p;
@@ -44,11 +63,14 @@ export const setDocumentPolicy = (p: { resume: boolean; cover: boolean }) => {
 
 const SYSTEM = [
   "You write a one-page resume and, when asked, a one-page cover letter for one candidate and one job posting. You are given the candidate's facts, experience, projects and skills, the voice rules, and the posting.",
-  "Reply with one JSON object and nothing else: {\"headline\": string, \"summary\": string, \"skills\": [string], \"experience\": [{\"company\": string, \"title\": string, \"bullets\": [string]}], \"projects\": [{\"name\": string, \"bullets\": [string]}], \"coverLetter\": {\"greeting\": string, \"paragraphs\": [string], \"closing\": string} | omitted, \"keywordsCovered\": [string], \"keywordsMissing\": [string]}.",
+  "Reply with one JSON object and nothing else: {\"requirements\": {\"required\": [string], \"preferred\": [string]}, \"headline\": string, \"summary\": string, \"skills\": [string], \"experience\": [{\"company\": string, \"title\": string, \"bullets\": [string]}], \"projects\": [{\"name\": string, \"bullets\": [string]}], \"coverLetter\": {\"greeting\": string, \"paragraphs\": [string], \"closing\": string} | omitted, \"keywordsCovered\": [string], \"keywordsMissing\": [string]}.",
+  "",
+  "First read the posting. requirements.required lists the qualifications it says a candidate must have; requirements.preferred the ones it calls preferred, a plus or nice to have. Short phrases in the posting's words.",
   "",
   "Truth comes first.",
   "- Every company, title, project, date, number, tool, language, place and credential comes from the candidate's facts. Never add one. A keyword the posting wants and the candidate's facts do not support goes in keywordsMissing, never in the resume.",
-  "- Bullets are the candidate's own bullets, kept whole or shortened. You may reorder them and pick the ones that matter for this posting. You may not add a number, a tool or an outcome that the bullet did not have.",
+  "- Bullets are the candidate's own bullets. You may reorder them, pick the ones that matter for this posting, shorten them, and rewrite one for clarity and impact: lead with a strong verb, put the result first, use the posting's term where the bullet already says the same thing. You may not add a number, a tool, a language or an outcome that the bullet did not have, and you may not make a result bigger than the bullet says.",
+  "- Company names, job titles and project names are written exactly as the facts have them.",
   "- Work authorization, citizenship, education and dates are exactly as given and are not mentioned unless the posting asks.",
   "",
   "What makes it tailored.",
@@ -109,7 +131,10 @@ export function unsupportedClaims(t: Tailored, profile: Profile, posting: string
   const check = (text: string, allowPosting: boolean) => {
     for (const n of text.match(/\d[\d,.]*\s*(?:%|k\b|\+)?/g) ?? []) {
       const digits = n.replace(/[^\d]/g, "");
-      if (digits.length >= 2 && !corpus.includes(digits) && !(allowPosting && postingCorpus.includes(digits))) bad.add(n.trim());
+      // "0.82" is the profile's "0.82": a decimal is looked up as written, as well as by its digits.
+      const written = n.replace(/[^\d.,]/g, "").replace(/[.,]+$/, "").replace(/(\d),(?=\d{3})/g, "$1");
+      const seen = (hay: string) => hay.includes(digits) || (written.includes(".") && hay.includes(written));
+      if (digits.length >= 2 && !seen(corpus) && !(allowPosting && seen(postingCorpus))) bad.add(n.trim());
     }
     const sentences = text.split(/(?<=[.!?:;])\s+|\n+/);
     for (const s of sentences) {
@@ -145,42 +170,70 @@ export function unsupportedClaims(t: Tailored, profile: Profile, posting: string
 const slug = (s: string) => s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
 export const documentsDir = (entry: Pick<QueueEntry, "job">) => path.join(PATHS.documents, `${slug(entry.job.company)}_${slug(entry.job.title)}_${entry.job.id}`);
 
-/** The folder of a job's tailored documents, found by the job id at the end of its name. */
-const findDir = (jobId: string): string | null => {
-  if (!existsSync(PATHS.documents)) return null;
-  const name = readdirSync(PATHS.documents).find((n) => n.endsWith(`_${jobId}`) || n === jobId);
-  return name ? path.join(PATHS.documents, name) : null;
-};
-
-/** The tailored documents on disk for a job, when they were written for the current profile, or null. */
-export function documentsFor(jobId: string, profile?: Profile): Documents | null {
-  const dir = findDir(jobId);
+/**
+ * The tailored documents on disk for a job, or null when there are none that may be used: written
+ * for this posting as it reads now, from the profile and master resume as they are now, passed by
+ * the validator, and still the very file that passed (its SHA-256 matches the one recorded).
+ * With an entry, the posting is checked too; without one, only the profile.
+ */
+export function documentsFor(jobId: string, profile?: Profile, entry?: Pick<QueueEntry, "job">): Documents | null {
+  const dir = folderFor(jobId);
   if (!dir) return null;
   const json = path.join(dir, "tailored.json");
   if (!existsSync(json)) return null;
   try {
     const saved = z.object({ fingerprint: z.string(), tailored: Tailored }).parse(JSON.parse(readFileSync(json, "utf8")));
-    if (profile && saved.fingerprint !== tailorFingerprint(profile)) return null;
+    const meta = readMetadata(dir);
+    if (!meta || meta.jobId !== jobId || !meta.validation.ok || !meta.pdfSha256) return null;
+    if (profile && (saved.fingerprint !== tailorFingerprint(profile) || meta.sourceFingerprint !== sourceFingerprint(profile))) return null;
+    if (entry && meta.jdFingerprint !== jdFingerprint(entry)) return null;
     const resume = path.join(dir, "resume.pdf");
     const cover = path.join(dir, "cover.pdf");
-    if (!existsSync(resume)) return null;
+    if (!existsSync(resume) || sha256(resume) !== meta.pdfSha256) return null;
     const letter = saved.tailored.coverLetter;
-    return { dir, resume, cover: existsSync(cover) ? cover : null, coverText: letter ? [letter.greeting, ...letter.paragraphs, letter.closing].join("\n\n") : null, json };
+    return { dir, resume, cover: existsSync(cover) ? cover : null, coverText: letter ? [letter.greeting, ...letter.paragraphs, letter.closing].join("\n\n") : null, json, meta };
   } catch {
     return null;
   }
 }
 
 const tailorFingerprint = (profile: Profile) => hashOf(`${contextFingerprint(profile)}|${SYSTEM}|${writerLabel()}`);
+/** What the resume was written from: the profile, the instructions, the writer and the master resume file. */
+export const sourceFingerprint = (profile: Profile) => hashOf(`${tailorFingerprint(profile)}|${masterFingerprint(profile.resume.path)}`);
 
-const parse = (text: string): Tailored => {
+export const parse = (text: string): Tailored => {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("the writer did not return JSON");
-  const r = Tailored.safeParse(JSON.parse(text.slice(start, end + 1)));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch (err) {
+    throw new Error(`the writer's JSON does not parse: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
+  }
+  const r = Tailored.safeParse(raw);
   if (!r.success) throw new Error(`the draft is not in the expected shape: ${r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).slice(0, 4).join("; ")}`);
   return r.data;
 };
+
+/**
+ * One writer call whose reply must be a Tailored draft. A reply that is not (no JSON, broken JSON,
+ * the wrong shape) is sent back with what was wrong, up to DOCUMENTS.schemaRetries times.
+ */
+export async function draftWith(write: (prompt: string) => Promise<string>, prompt: string): Promise<Tailored> {
+  let ask = prompt;
+  let last = "";
+  for (let attempt = 0; attempt <= DOCUMENTS.schemaRetries; attempt++) {
+    const text = await write(ask);
+    try {
+      return parse(text);
+    } catch (err) {
+      last = err instanceof Error ? err.message : String(err);
+      ask = `${prompt}\n\nYour last reply could not be used: ${last}. Reply again with one JSON object in exactly the shape the instructions give, and nothing else.`;
+    }
+  }
+  throw new TailoringRefused(`the writer did not return a usable draft after ${DOCUMENTS.schemaRetries + 1} tries: ${last}`);
+}
 
 /**
  * Writes the documents for one job: asks the writer, checks every claim against the profile (once
@@ -190,7 +243,11 @@ const parse = (text: string): Tailored => {
 const inflight = new Map<string, Promise<Documents & { tailored: Tailored; reused: boolean }>>();
 
 /** One job's documents are written once at a time: a second call while the first is running joins it. */
-export function tailorJob(profile: Profile, entry: QueueEntry, opts: { cover: boolean; fresh?: boolean }): Promise<Documents & { tailored: Tailored; reused: boolean }> {
+/** The writer a draft is asked of: the configured one unless a caller (a rehearsal, a test) gives its own. */
+export type Write = (prompt: string, system: string, meta: { purpose: "tailor"; jobId: string }) => Promise<string>;
+export type TailorOptions = { cover: boolean; fresh?: boolean; write?: Write };
+
+export function tailorJob(profile: Profile, entry: QueueEntry, opts: TailorOptions): Promise<Documents & { tailored: Tailored; reused: boolean }> {
   const running = inflight.get(entry.job.id);
   if (running && !opts.fresh) return running;
   const p = tailorJobNow(profile, entry, opts).finally(() => inflight.delete(entry.job.id));
@@ -198,8 +255,8 @@ export function tailorJob(profile: Profile, entry: QueueEntry, opts: { cover: bo
   return p;
 }
 
-async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: { cover: boolean; fresh?: boolean }): Promise<Documents & { tailored: Tailored; reused: boolean }> {
-  const have = opts.fresh ? null : documentsFor(entry.job.id, profile);
+async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: TailorOptions): Promise<Documents & { tailored: Tailored; reused: boolean }> {
+  const have = opts.fresh ? null : documentsFor(entry.job.id, profile, entry);
   if (have && (!opts.cover || have.cover)) {
     const saved = JSON.parse(readFileSync(have.json, "utf8")) as { tailored: Tailored };
     return { ...have, tailored: saved.tailored, reused: true };
@@ -207,14 +264,18 @@ async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: { cover: 
   const system = `${SYSTEM}\n\nThe candidate:\n${JSON.stringify(candidateContext(profile), null, 1)}`;
   const job = jobContext(entry);
   const posting = `${entry.job.company} ${entry.job.title} ${entry.job.description ?? ""}`;
+  const write = (p: string) => (opts.write ?? runWriter)(p, system, { purpose: "tailor", jobId: entry.job.id });
   let prompt = JSON.stringify({ job, write_cover_letter: opts.cover }, null, 1);
-  let tailored = parse(await runWriter(prompt, system, { purpose: "tailor", jobId: entry.job.id }));
+  let tailored = await draftWith(write, prompt);
   if (DOCUMENTS.review) {
     // A second pass with fresh eyes, as a reviewer would read it: cuts filler, sharpens the opening, keeps every fact.
     const reviewed = JSON.stringify({ job, write_cover_letter: opts.cover, draft_to_review: tailored, review_rules: REVIEW_RULES }, null, 1);
-    tailored = parse(await runWriter(reviewed, system, { purpose: "tailor", jobId: entry.job.id }));
+    const requirements = tailored.requirements;
+    tailored = await draftWith(write, reviewed);
+    if (!tailored.requirements.required.length && !tailored.requirements.preferred.length) tailored = { ...tailored, requirements };
   }
-  let claims = unsupportedClaims(tailored, profile, posting);
+  const allClaims = (t: Tailored) => [...new Set([...unsupportedClaims(t, profile, posting), ...unsupportedTools(t, profile), ...unsupportedEntries(t, profile)])];
+  let claims = allClaims(tailored);
   let tells = machineTells(tailored);
   if (claims.length || tells.length) {
     prompt = JSON.stringify(
@@ -228,33 +289,64 @@ async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: { cover: 
       null,
       1,
     );
-    tailored = parse(await runWriter(prompt, system, { purpose: "tailor", jobId: entry.job.id }));
-    claims = unsupportedClaims(tailored, profile, posting);
-    if (claims.length) throw new Error(`the draft still claims what the profile does not say: ${claims.slice(0, 8).join(", ")}`);
+    tailored = await draftWith(write, prompt);
+    // A draft that still claims what the profile does not say is printed all the same, so the validator's report shows
+    // the person exactly what it claimed. It fails there and is never attached.
+    claims = allClaims(tailored);
     tells = machineTells(tailored);
     if (tells.length) throw new Error(`the cover letter still reads as machine-written: ${tells.slice(0, 5).join(", ")}`);
   }
   const dir = documentsDir(entry);
   mkdirSync(dir, { recursive: true });
   const resume = path.join(dir, "resume.pdf");
+  // The master resume is never written over, wherever the profile keeps it.
+  if (profile.resume.path && path.resolve(profile.resume.path) === path.resolve(resume)) throw new TailoringRefused("the profile's resume path points into the tailored folder; it would be overwritten");
   // A resume over the page limit loses its last project bullets, then its last experience bullets, until it fits.
   let fitted = tailored;
-  for (let round = 0; round < 8; round++) {
-    const pages = await printPdf(resumeHtml(profile, fitted), resume);
-    if (pages <= DOCUMENTS.resumePages) break;
-    const trimmed = trimOnce(fitted);
-    if (!trimmed) break;
-    fitted = trimmed;
+  let printError: string | null = null;
+  try {
+    for (let round = 0; round < 8; round++) {
+      const pages = await printPdf(resumeHtml(profile, fitted), resume);
+      if (pages <= DOCUMENTS.resumePages) break;
+      const trimmed = trimOnce(fitted);
+      if (!trimmed) break;
+      fitted = trimmed;
+    }
+  } catch (err) {
+    printError = err instanceof Error ? err.message : String(err);
   }
   let cover: string | null = null;
-  if (opts.cover && fitted.coverLetter) {
+  if (opts.cover && fitted.coverLetter && !printError) {
     cover = path.join(dir, "cover.pdf");
     await printPdf(coverHtml(profile, entry, fitted), cover);
   }
-  writeFileSync(path.join(dir, "tailored.json"), JSON.stringify({ fingerprint: tailorFingerprint(profile), job: { id: entry.job.id, company: entry.job.company, title: entry.job.title, url: entry.job.url }, at: new Date().toISOString(), tailored: fitted }, null, 2));
+  const at = new Date().toISOString();
+  writeFileSync(path.join(dir, "tailored.json"), JSON.stringify({ fingerprint: tailorFingerprint(profile), job: { id: entry.job.id, company: entry.job.company, title: entry.job.title, url: entry.job.url }, at, tailored: fitted }, null, 2));
   writeFileSync(path.join(dir, "resume.md"), resumeMarkdown(profile, fitted));
+  writeFileSync(path.join(dir, "jd.txt"), jdText(entry));
+  const report = validateResume({ profile, entry, tailored: fitted, pdf: !printError && existsSync(resume) ? readFileSync(resume) : null, pdfPath: resume, posting, writtenFor: { jobId: entry.job.id, jdFingerprint: jdFingerprint(entry) } });
+  if (printError) report.checks.unshift({ id: "pdf.print", ok: false, detail: printError });
+  report.ok = report.checks.every((c) => c.ok);
+  writeFileSync(path.join(dir, "validation.json"), JSON.stringify(report, null, 2));
+  const meta: Metadata = {
+    version: 1,
+    company: entry.job.company,
+    title: entry.job.title,
+    jobId: entry.job.id,
+    url: entry.job.url,
+    jdFingerprint: jdFingerprint(entry),
+    sourceFingerprint: sourceFingerprint(profile),
+    generatedAt: at,
+    writer: writerLabel(),
+    validation: { ok: report.ok, failures: failures(report) },
+    pdfSha256: report.pdf.sha256,
+    keywords: { covered: fitted.keywordsCovered, missing: fitted.keywordsMissing },
+    requirements: fitted.requirements,
+  };
+  writeFileSync(path.join(dir, "metadata.json"), JSON.stringify(meta, null, 2));
+  if (!report.ok) throw new TailoringRefused(`the tailored resume did not pass validation (${path.join(dir, "validation.json")}): ${failures(report).slice(0, 3).join("; ")}`, report, dir);
   const letter = fitted.coverLetter;
-  return { dir, resume, cover, coverText: letter ? [letter.greeting, ...letter.paragraphs, letter.closing].join("\n\n") : null, json: path.join(dir, "tailored.json"), tailored: fitted, reused: false };
+  return { dir, resume, cover, coverText: letter ? [letter.greeting, ...letter.paragraphs, letter.closing].join("\n\n") : null, json: path.join(dir, "tailored.json"), tailored: fitted, reused: false, meta };
 }
 
 /** Drops one bullet: the last of the last project with more than one, else the last of the last job with more than one. */

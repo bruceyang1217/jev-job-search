@@ -7,6 +7,17 @@ effort: high
 
 # /apply: the application loop
 
+**Resumes and modes.** Every run writes and validates a resume for each job
+before its form is opened (`--plain` uses the profile's own file). A job whose
+resume cannot be written or does not pass validation is set aside as
+`needs_review` with a reason starting `REVIEW_REQUIRED`; nothing else is
+attached in its place. Runs are in REVIEW mode unless `--mode` or `JEV_MODE`
+says otherwise: with `--submit`, a ready form is sent only when the person
+approved its resume (`npx jev review <id> --approve` or the dashboard's
+Resume review). Otherwise it is listed `REVIEW_REQUIRED` and left for them.
+`--dry` is DRY_RUN. AUTO is off. Never approve a resume for the person: show
+them `npx jev review` and let them decide.
+
 The CLI does the whole loop. JEV maps every field, the runner fills the form
 in its own Chrome window, a headless Claude Code call (Sonnet 5.5, high
 effort) answers what JEV left open, a form with several pages is walked with

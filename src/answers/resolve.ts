@@ -243,6 +243,9 @@ const ChatReply = z.object({
   usage: z.object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional(), cost: z.number().optional() }).optional(),
 });
 
+/** True when a call should ask for JSON mode: a resume, unless WRITER_JSON_MODE=off. */
+export const wantsJsonMode = (purpose: WriterCall["purpose"]): boolean => purpose === "tailor" && (process.env.WRITER_JSON_MODE ?? "").trim().toLowerCase() !== "off";
+
 /** Any service that speaks OpenAI's chat completions, at WRITER_BASE_URL, billed to WRITER_API_KEY. The model has no tools: none are offered. */
 async function callOpenAi(prompt: string, system: string, meta: { purpose: WriterCall["purpose"]; jobId: string }): Promise<string> {
   const { baseUrl, key } = writerApi();
@@ -251,7 +254,9 @@ async function callOpenAi(prompt: string, system: string, meta: { purpose: Write
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-    body: JSON.stringify({ model: writerModel("openai"), messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }),
+    // A resume must come back as one JSON object. Services that speak OpenAI's API (DeepSeek among them) can be held to
+    // that with JSON mode; WRITER_JSON_MODE=off leaves it out for one that refuses it. The reply is checked by schema either way.
+    body: JSON.stringify({ model: writerModel("openai"), messages: [{ role: "system", content: system }, { role: "user", content: prompt }], ...(wantsJsonMode(meta.purpose) ? { response_format: { type: "json_object" } } : {}) }),
     signal: AbortSignal.timeout(WRITER.timeoutMs),
   });
   const body: unknown = await res.json().catch(() => ({}));
@@ -362,6 +367,9 @@ function callWriter(prompt: string, system: string, meta: { purpose: WriterCall[
   if (backend === "codex") return callCodex(prompt, system, meta);
   return callClaudeCode(prompt, system, meta);
 }
+
+/** One writer call held to JSON mode where the service has it, as a resume is written, for the doctor's check. */
+export const askWriterJson = (prompt: string, system: string): Promise<string> => callWriter(prompt, system, { purpose: "tailor", jobId: "doctor" });
 
 /** One plain writer call with a system prompt, for checks. Recorded like any other call. */
 export const askWriter = (prompt: string, system: string): Promise<string> => callWriter(prompt, system, { purpose: "log", jobId: "doctor" });

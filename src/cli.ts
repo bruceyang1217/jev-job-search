@@ -44,7 +44,9 @@ import { loadQueue, mutateQueue, sortEntries, updateEntry, QueueStatus, type Que
 import { formatCost, loadCost } from "./log/cost.js";
 import { appliedRecords, loadRows, manualRecords, saveRows, toRecord, upsertEntry } from "./log/csv.js";
 import { loadProfile } from "./profile/schema.js";
-import { setDocumentPolicy, tailorJob } from "./documents/tailor.js";
+import { documentsFor, setDocumentPolicy, tailorJob, TailoringRefused } from "./documents/tailor.js";
+import { allTailored, decide, loadApprovals } from "./documents/versions.js";
+import { currentMode, resolveMode, setMode } from "./run/mode.js";
 import { activeTemplate, addTemplate, listTemplates, useTemplate } from "./documents/templates.js";
 import { addJob, looksLikeUrl } from "./jobs/addJob.js";
 import { buildReport } from "./report/data.js";
@@ -100,7 +102,7 @@ program
 
 // ------------------------------------------------------------------- apply
 
-type ApplyOptions = { count: number; dry?: boolean; submit?: boolean; fresh?: boolean; json?: boolean; tailor?: boolean; cover?: boolean; plain?: boolean; resubmit?: boolean };
+type ApplyOptions = { count: number; dry?: boolean; submit?: boolean; fresh?: boolean; json?: boolean; tailor?: boolean; cover?: boolean; plain?: boolean; resubmit?: boolean; mode?: string };
 
 /** Takes the browser for a command that drives it, tidies what an interrupted run left, and gives the lock back when the work ends. */
 async function inRun<T>(command: string, work: () => Promise<T>): Promise<T> {
@@ -142,11 +144,27 @@ async function idsFromLinks(given: string[]): Promise<string[]> {
   return out;
 }
 
-/** What this run does about documents: a tailored resume only on request (--tailor), a cover letter on request or when the profile says when_asked. A cover letter never swaps in a tailored resume. */
+/**
+ * What this run does about documents: a resume written and validated for each job unless --plain
+ * asks for the master resume, and a cover letter on request or when the profile says when_asked.
+ */
 const documentsFromOptions = (o: { tailor?: boolean; cover?: boolean; plain?: boolean }) => {
   if (o.plain) return setDocumentPolicy({ resume: false, cover: false });
   const cover = !!o.cover || loadProfile().preferences.coverLetter === "when_asked";
-  setDocumentPolicy({ resume: !!o.tailor, cover });
+  setDocumentPolicy({ resume: o.tailor ?? true, cover });
+};
+
+/** Sets the run's mode from --mode, JEV_MODE or the default, and says which it is. A mode that cannot be used ends the command. */
+const modeFromOptions = (o: { mode?: string | undefined; dry?: boolean | undefined }, quiet = false): boolean => {
+  try {
+    setMode(resolveMode(o.mode, !!o.dry));
+  } catch (err) {
+    console.log(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    return false;
+  }
+  if (!quiet) console.log(`mode: ${currentMode()}${currentMode() === "REVIEW" ? " (a form is sent only after you approve the resume attached to it)" : ""}`);
+  return true;
 };
 
 program
@@ -156,13 +174,15 @@ program
   .option("--submit", "send each form the moment it is ready. Without it, ready forms are left open in the window")
   .option("--dry", "a rehearsal: record nothing, send nothing, close the tabs")
   .option("--fresh", "ignore the answer memory and ask Claude again")
-  .option("--tailor", "write a resume for each job from your profile and attach that one instead of your file")
+  .option("--tailor", "write and validate a resume for each job and attach that one (the default)")
   .option("--cover", "also write a cover letter for a form that has a box for one, as a file or as text")
   .option("--plain", "the profile's own resume and no cover letter, whatever the profile says")
+  .option("--mode <mode>", "DRY_RUN, REVIEW (the default: send only what you approved) or AUTO (off for now)")
   .option("--resubmit", "let a job you already applied to be filled and sent again. Never needed in normal use")
   .option("--json")
   .action(async (given: string[], o: ApplyOptions) => {
     documentsFromOptions(o);
+    if (!modeFromOptions(o, !!o.json)) return;
     const began = new Date().toISOString();
     await inRun(`apply${o.submit ? " --submit" : ""}${o.dry ? " --dry" : ""}`, async () => {
       const ids = await idsFromLinks(given);
@@ -211,7 +231,9 @@ program
     const say = (l: string) => console.error(l);
     const jev = new JevClient();
     const dry = !!o.dry;
-    documentsFromOptions({ tailor: policy.documents.tailor, cover: policy.documents.cover });
+    documentsFromOptions({ tailor: policy.documents.tailor, cover: policy.documents.cover, plain: !policy.documents.tailor });
+    // The daily run is held by the same mode: in REVIEW it sends only the jobs whose resume you approved.
+    if (!modeFromOptions({ dry }, !!o.json)) return;
     const midnight = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
     const jevSpentToday = () => Object.values(loadCost(midnight).jev).reduce((n, b) => n + b.costUsd, 0);
     const sent: string[] = [];
@@ -265,11 +287,13 @@ program
   .description("Fill the first page of each form with JEV and stop. Nothing is answered by Claude and nothing is sent")
   .option("--count <n>", "with no ids: take this many jobs from the top of the queue", int, 1)
   .option("--dry", "a rehearsal: leave the queue untouched and close each tab once it is filled")
-  .option("--tailor", "write a resume for each job from your profile and attach that one instead of your file")
+  .option("--tailor", "write and validate a resume for each job and attach that one (the default)")
+  .option("--plain", "attach the profile's own resume")
   .option("--cover", "also write a cover letter for a form that has a box for one")
   .option("--json")
   .action(async (ids: string[], o: ApplyOptions) => {
     documentsFromOptions(o);
+    if (!modeFromOptions({ dry: o.dry }, !!o.json)) return;
     const { reports } = await inRun("fill", () => pipeline(takeJobs(ids, { count: o.count, dry: !!o.dry }), { submit: false, dry: !!o.dry, fresh: false, quiet: !!o.json, fillOnly: true }));
     if (o.json) console.log(JSON.stringify(reports, null, 2));
     endIfAbandoned();
@@ -290,17 +314,61 @@ program
         const d = await tailorJob(profile, e, { cover: !!o.cover, fresh: !!o.fresh });
         console.log(`== ${e.job.company} | ${e.job.title} [${e.job.id}]${d.reused ? " (already written)" : ""}`);
         console.log(`   resume: ${d.resume}`);
+        console.log(`   validation: passed (${path.join(d.dir, "validation.json")})`);
+        if (d.meta?.pdfSha256) console.log(`   pdf sha256: ${d.meta.pdfSha256}`);
+        if (d.tailored.requirements.required.length) console.log(`   the posting requires: ${d.tailored.requirements.required.slice(0, 8).join("; ")}`);
         if (d.cover) console.log(`   cover letter: ${d.cover}`);
         if (d.tailored.keywordsCovered.length) console.log(`   covers: ${d.tailored.keywordsCovered.slice(0, 12).join(", ")}`);
         if (d.tailored.keywordsMissing.length) console.log(`   the posting also wants, and your profile does not say: ${d.tailored.keywordsMissing.slice(0, 8).join(", ")}`);
         if (o.open) for (const f of [d.resume, d.cover]) if (f) openExternal(f);
       } catch (err) {
-        console.log(`== ${e.job.company} | ${e.job.title} [${e.job.id}]  not written: ${err instanceof Error ? err.message : String(err)}`);
+        console.log(`== ${e.job.company} | ${e.job.title} [${e.job.id}]  REVIEW_REQUIRED, not usable: ${err instanceof Error ? err.message : String(err)}`);
+        if (err instanceof TailoringRefused && err.report) for (const c of err.report.checks.filter((x) => !x.ok)) console.log(`   failed ${c.id}: ${c.detail}`);
+        process.exitCode = 1;
       }
     }
     console.log(`
 Cost of this run
 ${formatCost(loadCost(new Date(Date.now() - 60 * 60 * 1000).toISOString()))}`);
+  });
+
+program
+  .command("review [ids...]")
+  .description("The tailored resumes and what became of them: validation, the PDF's hash, and your decision. --approve or --reject records your decision on the exact file; a rejected resume is never sent")
+  .option("--approve", "approve the current tailored resume of each job named")
+  .option("--reject", "reject it: the job is never sent with this file")
+  .option("--plain", "decide on the master resume for these jobs instead (for a run with --plain)")
+  .option("--note <text>", "why, kept with the decision")
+  .option("--json")
+  .action((ids: string[], o: { approve?: boolean; reject?: boolean; plain?: boolean; note?: string; json?: boolean }) => {
+    if (o.approve && o.reject) return console.log("Choose one: --approve or --reject");
+    const approvals = loadApprovals();
+    if (o.approve || o.reject) {
+      if (!ids.length) return console.log("Name the jobs: npx jev review <id> --approve");
+      const profile = loadProfile();
+      const q = loadQueue();
+      for (const id of ids) {
+        const entry = q.entries.find((e) => e.job.id === id);
+        const file = o.plain ? profile.resume.path : documentsFor(id, profile, entry)?.resume;
+        if (!file) {
+          console.log(`${id}  there is no validated tailored resume to decide on. Write one: npx jev tailor ${id}`);
+          continue;
+        }
+        const a = decide(id, o.approve ? "approved" : "rejected", file, o.note ? { note: o.note } : {});
+        console.log(`${id}  ${a.decision}: ${file} (sha256 ${a.sha256.slice(0, 16)}...)`);
+      }
+      return;
+    }
+    const rows = allTailored()
+      .filter((t) => !ids.length || ids.includes(t.meta.jobId))
+      .map((t) => {
+        const a = approvals[t.meta.jobId];
+        const decision = a && a.sha256 === t.meta.pdfSha256 ? a.decision : a ? `${a.decision} (an older file)` : "waiting for you";
+        return { id: t.meta.jobId, company: t.meta.company, title: t.meta.title, validation: t.meta.validation.ok ? "passed" : `failed: ${t.meta.validation.failures[0] ?? ""}`, decision, pdf: path.join(t.dir, "resume.pdf"), sha256: t.meta.pdfSha256, generatedAt: t.meta.generatedAt };
+      });
+    if (o.json) return console.log(JSON.stringify(rows, null, 2));
+    if (!rows.length) return console.log("No tailored resumes yet. They are written by apply, or: npx jev tailor <id>");
+    for (const r of rows) console.log(`${r.id}  ${r.company} | ${r.title}\n   validation: ${r.validation}\n   decision: ${r.decision}\n   ${r.pdf}${r.sha256 ? `  sha256 ${r.sha256.slice(0, 16)}...` : ""}`);
   });
 
 program
@@ -361,8 +429,12 @@ program
   .command("submit <ids...>")
   .description("Send forms that are ready, read the page that comes back, and record the ones that went through")
   .option("--keep-open", "leave the tab open after a confirmed submission")
-  .option("--force", "send even though the form is not marked ready")
-  .action(async (ids: string[], o: { keepOpen?: boolean; force?: boolean }) => {
+  .option("--force", "send even though the form is not marked ready. Never sends a resume you have not approved in REVIEW mode")
+  .option("--plain", "the form was filled with the profile's own resume")
+  .option("--mode <mode>", "REVIEW (the default) or AUTO (off for now)")
+  .action(async (ids: string[], o: { keepOpen?: boolean; force?: boolean; plain?: boolean; mode?: string }) => {
+    documentsFromOptions({ plain: !!o.plain });
+    if (!modeFromOptions(o)) return;
     const jev = new JevClient();
     const sent: string[] = [];
     await inRun("submit", async () => {

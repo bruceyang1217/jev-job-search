@@ -36,6 +36,16 @@ const needs: Needs = {
   unconfirmed: [{ id: "u1", company: "Initech", title: "New Grad Engineer", link: "https://jobs.example.com/initech/2" }],
   mail: [{ id: "m1", from: "Hooli Careers", subject: "An update on your application", on: "2026-10-03", kind: null, why: "the tool could not tell what it says", jobs: [{ id: "h1", company: "Hooli", title: "SWE Intern" }] }],
 };
+const SHA = "a".repeat(64);
+const resumes = [
+  {
+    id: "r1", company: "Acme Vision", title: "Computer Vision Engineer", link: "https://jobs.example.com/acme/9", score: 0.81, status: "needs_review: REVIEW_REQUIRED: the resume for this job waits for your approval",
+    keywords: { covered: ["PyTorch", "OpenCV"], missing: ["CUDA"] }, requirements: { required: ["MS in a related field"], preferred: ["ROS"] },
+    preview: "# Ada Lovelace\nComputer Vision Engineer\n", diff: [{ op: "add", text: "Computer Vision Engineer" }, { op: "same", text: "# Ada Lovelace" }],
+    validation: { ok: true, checks: [{ id: "facts.claims", ok: true, detail: "every number and name is in the profile" }] },
+    pdf: { sha256: SHA, generatedAt: "2026-11-30T12:00:00.000Z", writer: "openai:deepseek-chat", file: "/x/resume.pdf" }, decision: null, used: null,
+  },
+];
 const automation = { running: true, stopAsked: false, policy: null, policyError: "", defaults: Policy.parse({}), limits: { maxTarget: DAILY.maxTarget, perBoard: DAILY.perBoard, perEmployerPerDay: DAILY.perEmployerPerDay, gapMinutes: [3, 6], maxMinutes: DAILY.maxMinutes }, schedule: { on: false, at: "09:00", next: null }, timezone: "America/Vancouver", today: [] };
 
 describe.skipIf(!existsSync(BROWSER.chromePath))("the dashboard page in a real browser", () => {
@@ -62,6 +72,7 @@ describe.skipIf(!existsSync(BROWSER.chromePath))("the dashboard page in a real b
       if (req.url === "/api/data") return send(JSON.stringify({ ...buildReport([]), run: null }));
       if (req.url === "/api/needs") return send(JSON.stringify(needs));
       if (req.url === "/api/automation") return send(JSON.stringify(automation));
+      if (req.url === "/api/resumes") return send(JSON.stringify(resumes));
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -99,7 +110,7 @@ describe.skipIf(!existsSync(BROWSER.chromePath))("the dashboard page in a real b
     for (let i = 0; i < 40 && !(await page.evaluate<boolean>("!!document.querySelector('#nav button')").catch(() => false)); i++) await sleep(150);
     expect(errors).toEqual([]);
     const nav = await page.evaluate<string[]>("[...document.querySelectorAll('#nav button')].map((b) => b.textContent)");
-    expect(nav).toEqual(["Today", "Needs you (4)", "Applications", "Automation"]);
+    expect(nav).toEqual(["Today", "Needs you (4)", "Resume review", "Applications", "Automation"]);
 
     await page.evaluate("document.querySelector('[data-screen=needs]').click()");
     const text = await page.evaluate<string>("document.querySelector('#s-needs').innerText");
@@ -124,7 +135,7 @@ describe.skipIf(!existsSync(BROWSER.chromePath))("the dashboard page in a real b
     expect(await page.evaluate<boolean>("document.querySelector('#autoOn').disabled")).toBe(true);
     await page.evaluate("(() => { document.querySelector('#pTarget').value = '7'; document.querySelector('#pExclude').value = 'Acme, Globex'; document.querySelector('#pSave').click(); })()");
     for (let i = 0; i < 30 && posts.length < 2; i++) await sleep(100);
-    expect(posts[1]).toMatchObject({ path: "/api/policy", token: TOKEN, body: { target: 7, excludeEmployers: ["Acme", "Globex"], where: [], documents: { tailor: false, cover: false } } });
+    expect(posts[1]).toMatchObject({ path: "/api/policy", token: TOKEN, body: { target: 7, excludeEmployers: ["Acme", "Globex"], where: [], documents: { tailor: true, cover: false } } });
     expect(Policy.safeParse(posts[1]?.body).success).toBe(true);
     // The answer button says what it does: nothing is sent now.
     expect(text).toMatch(/Save for next run/);
@@ -139,6 +150,18 @@ describe.skipIf(!existsSync(BROWSER.chromePath))("the dashboard page in a real b
     await page.evaluate("(() => { document.querySelector('[data-screen=needs]').click(); document.querySelector('[data-set=u1][data-to=applied]').click(); })()");
     for (let i = 0; i < 30 && posts.length < 4; i++) await sleep(100);
     expect(posts[3]).toEqual({ path: "/api/status", token: TOKEN, body: { id: "u1", status: "applied", was: "submission_unknown" } });
+    // The resume review shows the job, its keywords, the resume, the changes and the checks, and approves the file it shows.
+    await page.evaluate("document.querySelector('[data-screen=resumes]').click()");
+    const rv = await page.evaluate<string>("document.querySelector('#s-resumes').innerText");
+    expect(rv).toMatch(/Acme Vision \| Computer Vision Engineer/);
+    expect(rv).toMatch(/match 0\.81/);
+    expect(rv).toMatch(/CUDA/);
+    expect(rv).toMatch(/Changes from your master resume/);
+    expect(rv).toMatch(/facts\.claims/);
+    expect(rv).toMatch(/waiting for you/);
+    await page.evaluate("document.querySelector('[data-review=approved][data-id=r1]').click()");
+    for (let i = 0; i < 30 && posts.length < 5; i++) await sleep(100);
+    expect(posts[4]).toEqual({ path: "/api/resume-review", token: TOKEN, body: { id: "r1", decision: "approved", sha: SHA } });
     expect(errors).toEqual([]);
     page.close();
   }, 60_000);

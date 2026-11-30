@@ -6,6 +6,7 @@
  */
 import { SIGN_IN_REASON, type FillReport } from "../browser/report.js";
 import type { QueueEntry, WaitingFor } from "../jobs/queue.js";
+import { REVIEW_REQUIRED } from "../documents/guard.js";
 
 export type Outcome = {
   /** send: the form is ready. Anything else is the status the job is recorded with. */
@@ -34,6 +35,8 @@ export function outcomeOf(r: FillReport, maxPages: number): Outcome {
   if (r.sent) return { action: "applied", reason: null, rememberSite: false };
   if (r.state === "blocked") {
     const reason = r.reason ?? "no form found";
+    // The tailored resume could not be written or did not pass validation: the person decides, the master resume is not sent instead.
+    if (reason.includes(REVIEW_REQUIRED)) return { action: "needs_review", reason: reason.slice(reason.indexOf(REVIEW_REQUIRED)), rememberSite: false };
     // A sign-in on a board the tool knows: the job waits for what the sign-in said, and the site is not written off.
     if (r.auth) return { action: r.auth.status, reason: r.auth.status === "queued" ? null : reason, rememberSite: false, waitingFor: r.auth.waitingFor };
     if (reason === SIGN_IN_REASON || /login_required/.test(reason)) return { action: "login_required", reason: SIGN_IN_REASON, rememberSite: true };

@@ -88,6 +88,8 @@ export const QueueEntry = z.object({
   replies: z.array(z.object({ id: z.string(), kind: Response, at: z.number(), subject: z.string() })).default([]),
   /** Where the application stands, worked out from `replies` by `outcomeOf`: the kind of the reply that counts now, and its day. */
   response: z.object({ kind: Response, on: z.string(), subject: z.string() }).nullable().default(null),
+  /** The resume the application went out with, recorded the moment Submit was clicked: the file, its SHA-256, which version, and the mode. */
+  resumeUsed: z.object({ path: z.string(), sha256: z.string(), version: z.string(), mode: z.string(), at: z.string() }).nullable().optional(),
 });
 export type QueueEntry = z.infer<typeof QueueEntry>;
 

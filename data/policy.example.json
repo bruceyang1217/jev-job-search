@@ -6,6 +6,6 @@
   "minScore": 0.5,
   "boards": [],
   "excludeEmployers": ["Example Corp"],
-  "documents": { "tailor": false, "cover": false },
+  "documents": { "tailor": true, "cover": false },
   "jevBudgetUsd": 0.5
 }

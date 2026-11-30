@@ -5,7 +5,7 @@
  * Fills run side by side and paced per site, the writer takes a few forms at
  * a time, and submissions go one at a time with a pause per site.
  */
-import { ACCOUNTS, RUN } from "../config.js";
+import { ACCOUNTS, AUTOMATION, RUN } from "../config.js";
 import { accountGate, adapterFor, capabilityFor } from "../accounts/capability.js";
 import { signedInNow } from "../accounts/gate.js";
 import { ensureBrowser, sleep } from "../browser/cdp.js";
@@ -19,6 +19,8 @@ import { JevClient } from "../jev/client.js";
 import { applyUrlFor, hostIs, type Job } from "../jobs/normalize.js";
 import { loadQueue, mutateQueue, RUN_OWNED, sortEntries, updateEntry, type QueueEntry } from "../jobs/queue.js";
 import { withStore } from "../util/store.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { rememberWalledHost } from "../jobs/walled.js";
 import { learn, loadKnowledge } from "../knowledge/sites.js";
 import { loadRows, saveRows, takeHomeCell, upsertEntry } from "../log/csv.js";
@@ -26,6 +28,10 @@ import { loadProfile, type Profile } from "../profile/schema.js";
 import { limiter, paced, spacer } from "../util/pace.js";
 import { outcomeOf } from "./outcome.js";
 import { documentPolicy, tailorJob } from "../documents/tailor.js";
+import { REVIEW_REQUIRED } from "../documents/guard.js";
+import { decisionFor } from "../documents/versions.js";
+import { loadPlan } from "../browser/report.js";
+import { currentMode, submitGate } from "./mode.js";
 import { printFill } from "./print.js";
 
 export type RunOptions = { submit: boolean; dry: boolean; fresh: boolean; quiet: boolean; fillOnly?: boolean; /** The person named these jobs and is there: a sign-in only they can do is waited for. */ waitAtSignIn?: boolean };
@@ -66,7 +72,9 @@ export function takeJobs(ids: string[], o: { count: number; dry: boolean; resubm
  * rehearsal sends nothing, so it may take any. `gate` speaks for the boards that want an account:
  * a job there is taken only when the tool may sign in today, and never more new accounts than the day allows.
  */
-export function pickJobs(entries: QueueEntry[], ids: string[], o: { count: number; dry: boolean; resubmit?: boolean }, gate: (url: string) => string | null = () => null): { picked: QueueEntry[]; refused: { id: string; why: string }[] } {
+export function pickJobs(entries: QueueEntry[], ids: string[], o: { count: number; dry: boolean; resubmit?: boolean }, accountsGate: (url: string) => string | null = () => null): { picked: QueueEntry[]; refused: { id: string; why: string }[] } {
+  // LinkedIn Easy Apply and Indeed Apply are never automated: they need an authorized integration, and the tool has none.
+  const gate = (url: string) => neverAutomated(url) ?? accountsGate(url);
   if (!ids.length) {
     const picked: QueueEntry[] = [];
     const perEmployer = new Map<string, number>();
@@ -95,6 +103,13 @@ export function pickJobs(entries: QueueEntry[], ids: string[], o: { count: numbe
     else picked.push(e);
   }
   return { picked, refused };
+}
+
+/** Why a posting's own apply flow is never filled by the tool, or null. */
+export function neverAutomated(url: string, ats = ""): string | null {
+  const host = hostOf(url).toLowerCase();
+  const hit = AUTOMATION.neverAutomateHosts.find((h) => host === h || host.endsWith(`.${h}`)) ?? (AUTOMATION.neverAutomateAts as readonly string[]).find((a) => a === ats);
+  return hit ? `${hit} applications are not automated without an authorized integration. Apply there by hand` : null;
 }
 
 /** One employer under its spellings: "DoorDash", "Doordash Canada" and "DoorDash, Inc." pace together. */
@@ -287,6 +302,27 @@ export function submitAndRecord(jev: JevClient, id: string, force: boolean, keep
   return perEmployer(employerOf(id), () => submitAndRecordOnSite(jev, id, force, keepOpen));
 }
 
+/** The profile's own resume file, or undefined when no profile is set up. */
+const profileResume = (): string | undefined => {
+  try {
+    return loadProfile().resume.path;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Which version of a resume this is: the tailored one's generation time, or "master". */
+const resumeVersion = (id: string, file: string): string => {
+  const d = decisionFor(id, file);
+  try {
+    const meta = JSON.parse(readFileSync(path.join(path.dirname(file), "metadata.json"), "utf8")) as { generatedAt?: string; jobId?: string };
+    if (meta.jobId === id && meta.generatedAt) return `tailored ${meta.generatedAt}${d ? ` (${d.decision} ${d.at})` : ""}`;
+  } catch {
+    /* not a tailored resume */
+  }
+  return `master${d ? ` (${d.decision} ${d.at})` : ""}`;
+};
+
 function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepOpen: boolean): Promise<boolean> {
   return perSite(siteOf(id), () =>
     oneAtATime(async () => {
@@ -294,12 +330,34 @@ function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepO
       const close = async () => {
         if (!keepOpen) await closeJobTab(id);
       };
+      // The mode decides whether this form may be sent at all, and the resume attached must be the job's own.
+      // This holds with --force too: force passes a form that is not marked ready, never a resume the person has not approved.
+      let plan: Parameters<typeof submitGate>[1] = null;
+      try {
+        plan = loadPlan(id).plan;
+      } catch {
+        plan = null;
+      }
+      const gate = submitGate(id, plan, { mode: currentMode(), master: profileResume() });
+      if (!gate.ok) {
+        console.log(`${id}  not sent: ${gate.reason}`);
+        try {
+          record(id, "needs_review", gate.reason);
+        } catch {
+          /* a job that is not in the queue has nothing to record */
+        }
+        return false;
+      }
       try {
         const r = await submitJob(jev, id, {
           force,
           onClick: () => {
             clicked = true;
             record(id, "submission_unknown", UNKNOWN_REASON);
+            if (gate.resume) {
+              const used = gate.resume;
+              mutateQueue((q) => updateEntry(q, id, { resumeUsed: { path: used.path, sha256: used.sha256, version: resumeVersion(id, used.path), mode: currentMode(), at: new Date().toISOString() } }));
+            }
             keepTab(id, "submission_unknown");
           },
         });
@@ -505,6 +563,22 @@ async function walk(jev: JevClient, profile: Profile, e: QueueEntry, first: Fill
   }
 }
 
+/**
+ * Writes and validates a job's tailored resume when the run wants one, before its form is opened.
+ * Null when the job may go on; otherwise why it is set aside, starting with REVIEW_REQUIRED.
+ */
+export async function prepareResume(profile: Profile, e: QueueEntry, tailor: typeof tailorJob = tailorJob): Promise<string | null> {
+  if (!documentPolicy().resume) return null;
+  try {
+    const d = await tailor(profile, e, { cover: false });
+    if (decisionFor(e.job.id, d.resume)?.decision === "rejected") return `${REVIEW_REQUIRED}: you rejected this resume. Write a new one with: npx jev tailor ${e.job.id} --fresh`;
+    console.log(`${e.job.id}  tailored resume ${d.reused ? "reused" : "written"} and validated: ${d.resume}`);
+    return null;
+  } catch (err) {
+    return `${REVIEW_REQUIRED}: the tailored resume could not be used: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`;
+  }
+}
+
 /** Records what became of one job, and sends its form when it is ready and sending was asked for. True when the application went through. */
 async function settle(jev: JevClient, r: FillReport, o: RunOptions): Promise<boolean> {
   const outcome = outcomeOf(r, RUN.maxPages);
@@ -554,6 +628,16 @@ export async function pipeline(entries: QueueEntry[], o: RunOptions): Promise<{ 
     tailorJob(profile, next, { cover: policy.cover }).catch(() => undefined);
   };
   await paced(entries, (e) => hostOf(applyUrlFor(asJob(e))), async (e) => {
+    // The tailored resume is written and validated before the form is opened. One that cannot be is a job for the person:
+    // the master resume is never sent in its place.
+    const held = await prepareResume(profile, e);
+    if (held) {
+      const r = saveReport(blockedReport(e.job, held));
+      reports[entries.indexOf(e)] = r;
+      console.log(`${e.job.id}  ${e.job.company} | ${e.job.title}  set aside: ${held}`);
+      if (!o.dry) record(e.job.id, "needs_review", held);
+      return r;
+    }
     prefetch(entries.indexOf(e));
     let first = await fillOnce(jev, profile, e, o.dry);
     // Signed in by the person, the form is opened again and filled.

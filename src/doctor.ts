@@ -11,7 +11,8 @@ import { BROWSER, childEnv, DOCTOR, GMAIL, JEV, jevProvider, PATHS, ROOT, WRITER
 import { loadAccounts } from "./accounts/config.js";
 import { defaultStore, type SecretStore } from "./accounts/secrets.js";
 import { loadGmail } from "./mail/gmail.js";
-import { askWriter } from "./answers/resolve.js";
+import { z } from "zod";
+import { askWriter, askWriterJson } from "./answers/resolve.js";
 import { spawnPlan } from "./util/platform.js";
 import { JevClient } from "./jev/client.js";
 import { noul } from "./jev/questions.js";
@@ -187,6 +188,23 @@ export async function checkClaudeOnline(): Promise<Check> {
   }
 }
 
+/**
+ * One writer call in the way a resume is written: JSON mode where the service has it, and a reply
+ * that must parse into the shape asked for. Proves the writer (DeepSeek or any other) can do the
+ * tailoring before a run depends on it.
+ */
+export async function checkWriterJson(ask: (prompt: string, system: string) => Promise<string> = askWriterJson): Promise<Check> {
+  const name = "Writer JSON";
+  const fix = "The writer must reply with JSON for resumes. Check WRITER_MODEL, or set WRITER_JSON_MODE=off for a service that refuses JSON mode";
+  try {
+    const text = await ask('Reply with this JSON object and nothing else: {"ok": true, "skills": ["a", "b"]}', "You reply in JSON only.");
+    const parsed = z.object({ ok: z.literal(true), skills: z.array(z.string()) }).safeParse(JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)));
+    return { name, ok: parsed.success, detail: parsed.success ? "the writer returns JSON in the shape asked for" : "the reply was JSON but not in the shape asked for", fix };
+  } catch (err) {
+    return { name, ok: false, detail: (err instanceof Error ? err.message : String(err)).slice(0, 200), fix };
+  }
+}
+
 export async function runChecks(online: boolean): Promise<Check[]> {
   const { check: profileCheck, profile } = checkProfile();
   const claude = checkClaude();
@@ -194,7 +212,11 @@ export async function runChecks(online: boolean): Promise<Check[]> {
   const checks = [checkNode(), checkChrome(), claude, key, profileCheck, checkResume(profile), ...checkOwnWords(), checkQueue(), checkAccounts()];
   if (online) {
     if (key.ok) checks.push(await checkKeyOnline());
-    if (claude.ok) checks.push(await checkClaudeOnline());
+    if (claude.ok) {
+      const online = await checkClaudeOnline();
+      checks.push(online);
+      if (online.ok) checks.push(await checkWriterJson());
+    }
   }
   return checks;
 }

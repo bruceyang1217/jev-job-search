@@ -16,6 +16,7 @@ data/queue.json
 data/queue.json.bak
 data/accounts.json
 data/policy.json
+data/approvals.json
 data/gmail.json
 data/cache/
 data/runs/

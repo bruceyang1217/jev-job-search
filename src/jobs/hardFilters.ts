@@ -21,6 +21,16 @@ const CA_PROVINCE = /\b(AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)\b|\bCanada\b|Tor
 
 export type LocationTier = "vancouver" | "canada" | "remote" | "us" | "international" | "unclear";
 
+const US_STATE_NAME = /\b(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)\b/i;
+const BARE_REMOTE = /^\W*(fully\s+|100%\s+)?remote\W*$/i;
+
+/** True when one of a posting's places is in the United States, or every place is a plain "Remote". "Paris / Remote" is not: the remote part is tied to Paris. A posting with no place at all is not ruled out. */
+export function inUnitedStates(locations: string[]): boolean {
+  const pieces = locations.flatMap((l) => l.split(/\s*[/;|]\s*/)).map((s) => s.trim()).filter(Boolean);
+  if (!pieces.length) return true;
+  return pieces.some((p) => US_STATE.test(p) || US_CITY.test(p) || US_STATE_NAME.test(p)) || pieces.every((p) => BARE_REMOTE.test(p));
+}
+
 /** The country a posting's locations name, when one of them does: "San Francisco, Remote" is the United States, "KOHO (CAN), Remote" is Canada. */
 export function countryOfLocations(locations: string[]): "Canada" | "United States" | null {
   const all = locations.join(" | ");
@@ -49,6 +59,8 @@ export function preFilter(
   maxAgeDays: number = DISCOVER.maxAgeDays,
   /** True for a job on an account board where the person has an account, or let the tool make one. */
   mayApplyWithAccount: (url: string) => boolean = () => false,
+  /** True when the person wants the United States only. */
+  usOnly = false,
 ): string | null {
   if (job.ats === "workday" && !mayApplyWithAccount(job.url)) return "workday (needs an account per company)";
   if (job.ats === "taleo" || job.ats === "oracle" || job.ats === "successfactors" || job.ats === "icims" || job.ats === "amazon") {
@@ -58,6 +70,7 @@ export function preFilter(
   if ((DISCOVER.unreadableAts as readonly string[]).includes(job.ats)) return `${job.ats} (its form cannot be read yet)`;
   const age = ageDays(job, now);
   if (age !== null && age > maxAgeDays) return `posted ${age} days ago`;
+  if (usOnly && !inUnitedStates(job.locations)) return "outside the United States";
   if (NON_SOFTWARE_TITLE.test(job.title) && !SOFTWARE_TITLE.test(job.title)) {
     return "title is not a software role";
   }

@@ -44,6 +44,25 @@ describe("wantsOf", () => {
     expect(wantsOf(prefs({})).levels).toEqual([]);
     expect(wantsOf(prefs({ roleTypes: ["new_grad", "part_time"] })).levels).toEqual(["new_grad"]);
   });
+  it("remembers which of the two kinds comes first", () => {
+    expect(wantsOf(prefs({ roleTypes: ["new_grad", "internship"] })).first).toBe("new_grad");
+    expect(wantsOf(prefs({ roleTypes: ["internship", "new_grad"] })).first).toBe("internship");
+    expect(wantsOf(prefs({ roleTypes: ["new_grad"] })).first).toBeUndefined();
+  });
+});
+
+describe("level order and returning to school", () => {
+  const sc = (level: "internship" | "new_grad", extra: Record<string, Partial<Answer>> = {}, wants = w()) =>
+    scoreFromAnswers(job({ locations: ["Austin, TX"] }), answers({ level: { type: "choice", choice: level, probabilities: { [level]: 1 }, confidence: 1 }, ...extra }), now, us, wants).score;
+  it("ranks the kind listed first above the other", () => {
+    const wants = w({ first: "new_grad" });
+    expect(sc("new_grad", {}, wants)).toBeGreaterThan(sc("internship", {}, wants));
+    expect(sc("internship", {}, w())).toBe(sc("new_grad", {}, w()));
+  });
+  it("ranks an internship that needs a return to school below one that does not", () => {
+    const returning = { returning_student_required: { type: "noul", noul: 0.9 } as Partial<Answer> };
+    expect(sc("internship", returning)).toBeLessThan(sc("internship"));
+  });
 });
 
 describe("levelRefusedByTitle", () => {

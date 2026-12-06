@@ -173,7 +173,9 @@ export function scoreFromAnswers(job: Job, answers: Record<string, Answer>, now 
   const level = c("level")?.choice;
   const levelFit = wants.levels.length && (level === "internship" || level === "new_grad") && !wants.levels.includes(level as Level)
     ? WANTS.otherLevelFit
-    : ({ internship: 1, new_grad: 1, experienced: 0.1, other: 0.3 }[level] ?? 0.3);
+    : wants.first && (level === "internship" || level === "new_grad") && level !== wants.first
+      ? WANTS.secondLevelFit
+      : ({ internship: 1, new_grad: 1, experienced: 0.1, other: 0.3 }[level] ?? 0.3);
   const termFit = { summer: 1, new_grad: 1, winter: 0.8, earlier: 0.3, other: 0.5 }[c("term").choice] ?? 0.5;
   const components = {
     stackMatch: scoreToUnit(s("stack_match").score, LEVELS5.length),
@@ -196,7 +198,8 @@ export function scoreFromAnswers(job: Job, answers: Record<string, Answer>, now 
   const age = ageDays(job, now);
   const recency = age === null ? 0.85 : 1 - (1 - RECENCY_FLOOR) * Math.min(1, age / DISCOVER.maxAgeDays);
   // The candidate may still apply, so a graduation window that excludes them lowers the rank instead of dropping the job.
-  const gradExcluded = n("graduation_excluded") > 0.7;
+  // An internship that needs the candidate to return to school afterwards does not fit a graduation date that has no school after it.
+  const gradExcluded = n("graduation_excluded") > 0.7 || n("returning_student_required") > 0.7;
   const scoreValue = Math.round(base * placeMultiplier(job, tier, wants) * recency * (gradExcluded ? GRADUATION_MISMATCH_MULTIPLIER : 1) * 1000) / 1000;
 
   if (c("work_auth").choice === "us_sponsors" && !us.authorized) reasons.push("US role, sponsorship offered");

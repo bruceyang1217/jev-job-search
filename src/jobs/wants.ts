@@ -12,6 +12,8 @@ export type Level = "internship" | "new_grad";
 export type Wants = {
   /** Empty means both. */
   levels: Level[];
+  /** With both kinds wanted, the one listed first. It ranks above the other. */
+  first?: Level;
   /** Places in the person's order, as they typed them. "Remote" may be one of them. */
   places: string[];
   remote: "preferred" | "open" | "no";
@@ -24,8 +26,9 @@ export function wantsOf(profile: Pick<Profile, "preferences">): Wants {
   const p = profile.preferences;
   const levels = (p.roleTypes ?? []).filter((r): r is Level => r === "internship" || r === "new_grad");
   return {
-    // Asking for both is the same as asking for neither.
+    // Asking for both is the same as asking for neither, except that the first one listed ranks higher.
     levels: levels.length === 2 ? [] : levels,
+    ...(levels.length === 2 && levels[0] !== levels[1] ? { first: levels[0]! } : {}),
     places: (p.preferredLocations ?? []).map((s) => s.trim()).filter(Boolean),
     remote: p.remote,
     relocate: p.willingToRelocate === "yes",

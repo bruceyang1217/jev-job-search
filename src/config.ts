@@ -239,6 +239,8 @@ export const WANTS = {
   otherLevelFit: 0.2,
   /** A rated level at or above this confidence that is not a kind the person asked for skips the job. */
   levelSkipConfidence: 0.7,
+  /** Level fit of the kind listed second when the person wants both and listed one first. */
+  secondLevelFit: 0.75,
 } as const;
 
 export const GRADUATION_MISMATCH_MULTIPLIER = 0.6;

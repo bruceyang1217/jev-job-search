@@ -50,6 +50,8 @@ their status, they should check before applying.
 | How long you can work: term lengths, or "permanent" | `preferences.availability` |
 | The places you want to work, best first | `preferences.preferredLocations` |
 | Will you relocate? | `preferences.willingToRelocate` |
+| Only jobs in the United States? | `preferences.usOnly` (true drops every other country at discovery) |
+| Which kind first, new-grad roles or internships? | the order of `preferences.roleTypes`: the first one listed ranks higher |
 | Remote work: preferred, open to it, or no | `preferences.remote` |
 | Can you work in an office or hybrid if the job needs it? | a standing answer |
 

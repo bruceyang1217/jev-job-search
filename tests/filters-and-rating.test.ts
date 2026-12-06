@@ -59,6 +59,24 @@ describe("preFilter", () => {
     expect(preFilter(job({ locations: ["Austin, TX"], sponsorship: "unknown" }), now)).toBeNull();
     expect(preFilter(job({ locations: ["Toronto, ON"], sponsorship: "none" }), now)).toBeNull();
   });
+  it("with usOnly, drops postings outside the United States and keeps ones open to it", () => {
+    const only = (locations: string[]) => preFilter(job({ locations }), now, () => false, undefined, undefined, undefined, true);
+    expect(only(["Toronto, ON"])).toMatch(/outside the United States/);
+    expect(only(["Paris offices / Bordeaux / Lyon / Remote"])).toMatch(/outside/);
+    expect(only(["Sydney / Remote"])).toMatch(/outside/);
+    expect(only(["Remote", "Remote"])).toBeNull();
+    expect(only(["Remote - Singapore"])).toMatch(/outside/);
+    expect(only(["London, UK"])).toMatch(/outside/);
+    expect(only(["Remote Canada / Remote US"])).toBeNull();
+    expect(only(["Irvine, California / Palo Alto, California"])).toBeNull();
+    expect(only(["Lehi, Utah / Lehi"])).toBeNull();
+    expect(only(["Remote - Canada / Remote - SF Bay Area"])).toBeNull();
+    expect(only(["Canada - Remote (ON, AB, BC, or NS Only)", "Remote - Canada"])).toMatch(/outside/);
+    expect(only(["Remote"])).toBeNull();
+    expect(only(["Remote in USA"])).toBeNull();
+    expect(only([])).toBeNull();
+    expect(preFilter(job({ locations: ["Toronto, ON"] }), now)).toBeNull();
+  });
   it("rejects advanced-degree-only, French and unpaid postings", () => {
     expect(preFilter(job({ degrees: ["Master's", "PhD"] }), now)).toMatch(/advanced degree/);
     expect(preFilter(job({ degrees: ["Bachelor's", "Master's"] }), now)).toBeNull();

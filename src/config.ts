@@ -412,7 +412,7 @@ export const DOCUMENTS = {
   /** A second writer pass that reads the first draft as a reviewer and tightens it. Twice the writer calls per job. */
   review: true,
   /** The most skills the tailored resume lists. */
-  maxSkills: 14,
+  maxSkills: 24,
   /** Bullets per experience or project entry on the tailored resume, at most. */
   maxBullets: 4,
   /** Pages the resume may run to. A longer one loses its lowest-ranked bullets until it fits. */

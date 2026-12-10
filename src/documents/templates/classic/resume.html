@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>{{name}} resume</title>
+<style>
+  @page { size: letter; margin: 0.5in 0.75in; }
+  * { box-sizing: border-box; }
+  body { font-family: "Times New Roman", Times, "Liberation Serif", serif; font-size: 10.5pt; line-height: 1.22; color: #000; margin: 0; }
+  h1 { font-size: 24pt; font-weight: bold; text-align: center; margin: 0 0 1px; }
+  .headline { text-align: center; font-style: italic; font-size: 11pt; margin: 0 0 1px; }
+  .contact { text-align: center; font-size: 10pt; margin: 0 0 6px; }
+  h2 { font-size: 11pt; font-weight: bold; text-transform: uppercase; border-bottom: 1px solid #000; margin: 8px 0 4px; padding-bottom: 1px; }
+  p { margin: 0 0 3px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .row .r { white-space: nowrap; margin-left: 10px; }
+  .sub { font-style: italic; }
+  ul { margin: 1px 0 3px; padding-left: 18px; }
+  li { margin: 0 0 1px; padding-left: 2px; }
+</style></head>
+<body>
+<h1>{{name}}</h1>
+<div class="headline">{{headline}}</div>
+<div class="contact">{{phone}} | {{email}}{{#linkedin}} | {{linkedin}}{{/linkedin}}{{#github}} | {{github}}{{/github}} | {{home}}</div>
+<h2>Summary</h2>
+<p>{{summary}}</p>
+<h2>Education</h2>
+{{#education}}
+<div class="row"><div><strong>{{school}}</strong></div><div class="r">{{location}}</div></div>
+<div class="row"><div class="sub">{{degree}} in {{field}}</div><div class="r">{{when}}</div></div>
+{{#concentration}}<div>Concentration: {{concentration}}</div>{{/concentration}}
+{{/education}}
+<h2>Technical Skills</h2>
+{{#skillGroups}}
+<div><strong>{{name}}:</strong> {{items}}</div>
+{{/skillGroups}}
+<h2>Professional Experience</h2>
+{{#experience}}
+<div class="row"><div><strong>{{company}}</strong></div><div class="r">{{location}}</div></div>
+<div class="row"><div class="sub">{{title}}</div><div class="r sub">{{when}}</div></div>
+<ul>{{#bullets}}<li>{{.}}</li>{{/bullets}}</ul>
+{{/experience}}
+{{#projects.length}}<h2>Technical Projects</h2>{{/projects.length}}
+{{#projects}}
+<div><strong>{{name}}</strong></div>
+<ul>{{#bullets}}<li>{{.}}</li>{{/bullets}}</ul>
+{{/projects}}
+{{#publications.length}}<h2>Publications</h2>{{/publications.length}}
+{{#publications}}
+<p>{{{citation}}}</p>
+{{/publications}}
+</body></html>

@@ -23,9 +23,60 @@ export const prettyMonth = (s: string) => {
   const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${names[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 };
-const span = (start: string, end: string, current: boolean) => `${prettyMonth(start)} to ${current ? "present" : prettyMonth(end)}`;
+const span = (start: string, end: string, current: boolean) => `${prettyMonth(start)} - ${current ? "Present" : prettyMonth(end)}`;
 
 const monthYear = (month: number, year: number) => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1] ?? ""} ${year}`.trim();
+
+/** A project's dates, only when the profile has a start. A project with no start date prints none, never "to present". */
+const projectWhen = (start: string, end: string) => (start.trim() ? span(start, end, /present|current|now/i.test(end) || !end.trim()) : "");
+
+/** "+1 (555) 555-0123" for a North American number; any other as the country code and the digits. */
+export function formatPhone(phone: Pick<Profile["phone"], "national" | "countryCode">): string {
+  const digits = phone.national.replace(/\D/g, "");
+  return phone.countryCode === "+1" && digits.length === 10 ? `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}` : `${phone.countryCode} ${digits}`;
+}
+
+const shortLink = (url: string | undefined) => (url ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
+/** The resume's skills in the profile's own groups, each group in the order the writer ranked its skills. A skill no group holds goes under "Other"; with no groups there is one, "Skills". */
+export function skillGroups(profile: Pick<Profile, "skills">, skills: string[]): { name: string; items: string }[] {
+  const groups = profile.skills.groups;
+  if (!groups?.length) return [{ name: "Skills", items: skills.join(", ") }];
+  const norm = (s: string) => s.trim().toLowerCase().replace(/s$/, "");
+  const placed = new Set<string>();
+  const out = groups
+    .map((g) => {
+      const items = skills.filter((s) => g.items.some((i) => norm(i) === norm(s)));
+      for (const s of items) placed.add(norm(s));
+      return { name: g.name, items: items.join(", ") };
+    })
+    .filter((g) => g.items);
+  const rest = skills.filter((s) => !placed.has(norm(s)));
+  if (rest.length) out.push({ name: "Other", items: rest.join(", ") });
+  return out;
+}
+
+/** One citation as plain text, with ** around the candidate's own name. "submitted ... (under review)" until the profile says accepted. */
+export function citationText(p: Profile["publications"][number]): string {
+  const authors = p.authors.map((a) => (a === p.self ? `**${a}**` : a)).join(", ");
+  const where = p.status === "accepted" ? `accepted to ${p.venue}` : `submitted to ${p.venue} (under review)`;
+  return `${authors}, "${p.title}," ${where}.`;
+}
+
+/** The same citation as HTML: every part escaped, the candidate's name in bold. */
+export function citationHtml(p: Profile["publications"][number]): string {
+  const authors = p.authors.map((a) => (a === p.self ? `<strong>${escapeHtml(a)}</strong>` : escapeHtml(a))).join(", ");
+  const where = p.status === "accepted" ? `accepted to ${escapeHtml(p.venue)}` : `submitted to ${escapeHtml(p.venue)} (under review)`;
+  return `${authors}, &ldquo;${escapeHtml(p.title)},&rdquo; ${where}.`;
+}
+
+/** The summary as printed: the person's own opening, when the profile has one, then what the writer added for this posting. */
+export function fullSummary(profile: Pick<Profile, "resume">, t: Pick<Tailored, "summary">): string {
+  const opening = profile.resume.summaryOpening?.trim();
+  if (!opening) return t.summary;
+  const rest = t.summary.trim().startsWith(opening) ? t.summary.trim().slice(opening.length).trim() : t.summary.trim();
+  return rest ? `${opening} ${rest}` : opening;
+}
 
 /** Everything a resume template may print, already in words: dates as "May 2026", the contact line joined. */
 export function resumeView(profile: Profile, t: Tailored): View {
@@ -35,16 +86,32 @@ export function resumeView(profile: Profile, t: Tailored): View {
   });
   const projects = t.projects.map((p) => {
     const src = profile.projects.find((x) => x.name.toLowerCase().includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(x.name.toLowerCase()));
-    return { name: p.name, role: src?.role ?? "", link: src?.link ? src.link.replace(/^https?:\/\/(www\.)?/, "") : "", when: src ? span(src.start, src.end, /present|current|now/i.test(src.end) || !src.end) : "", bullets: p.bullets };
+    return { name: p.name, role: src?.role ?? "", link: src?.link ? src.link.replace(/^https?:\/\/(www\.)?/, "") : "", when: src ? projectWhen(src.start, src.end) : "", bullets: p.bullets };
   });
-  const education = profile.education.map((e) => ({ degree: e.degree, field: e.field, minor: e.minor ?? "", school: e.school, when: `${e.startYear} to ${e.status === "in_progress" ? "expected " : ""}${monthYear(e.gradMonth, e.gradYear)}` }));
+  const education = profile.education.map((e) => ({
+    degree: e.degree,
+    field: e.field,
+    minor: e.minor ?? "",
+    concentration: e.concentration ?? "",
+    school: e.school,
+    location: e.location ?? "",
+    when: e.status === "in_progress" ? `Expected ${monthYear(e.gradMonth, e.gradYear)}` : `${monthYear(e.startMonth, e.startYear)} - ${monthYear(e.gradMonth, e.gradYear)}`,
+  }));
   return {
     name: `${profile.name.first} ${profile.name.last}`,
     headline: t.headline,
     contact: contactText(profile),
-    summary: t.summary,
+    phone: formatPhone(profile.phone),
+    email: profile.email,
+    home: profile.resume.city ?? `${profile.address.city}, ${profile.address.regionCode || profile.address.region}`,
+    publications: profile.publications.map((p) => ({ citation: citationHtml(p) })),
+    linkedin: shortLink(profile.links.linkedin),
+    github: shortLink(profile.links.github),
+    website: shortLink(profile.links.website),
+    summary: fullSummary(profile, t),
     skills: t.skills.join(" \u00b7 "),
     skillList: t.skills,
+    skillGroups: skillGroups(profile, t.skills),
     experience: exp,
     projects,
     education,
@@ -70,10 +137,10 @@ export function coverView(profile: Profile, entry: { job: { company: string; tit
 }
 
 const contactText = (profile: Profile) => {
-  const bits = [profile.email, `${profile.phone.countryCode} ${profile.phone.national}`, `${profile.address.city}, ${profile.address.regionCode || profile.address.region}`];
+  const bits = [profile.email, formatPhone(profile.phone), profile.resume.city ?? `${profile.address.city}, ${profile.address.regionCode || profile.address.region}`];
   const links = Object.entries(profile.links ?? {}).filter(([, v]) => typeof v === "string" && v) as [string, string][];
   for (const [, url] of links) bits.push(url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""));
-  return bits.join(" \u00b7 ");
+  return bits.join(" | ");
 };
 
 /** The resume through the template in use. */

@@ -64,6 +64,8 @@ export function candidateContext(profile: Profile): Record<string, unknown> {
       email: profile.email,
       phone: `${profile.phone.countryCode} ${profile.phone.national}`,
       education: profile.education,
+      // Only when there are any, so the context cached for a profile with none stays valid.
+      ...(profile.publications.length ? { publications: profile.publications } : {}),
       // The whole address as the candidate gave it: forms ask for a postal code or a street line as often as a city.
       address: {
         line1: profile.address.line1 || undefined,

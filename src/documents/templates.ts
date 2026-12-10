@@ -55,10 +55,13 @@ const REQUIRED_COVER = ["name", "paragraphs"];
 /** The placeholders a template uses that the view does not offer, and the required ones it lacks. */
 export function checkTemplate(resumeHtml: string, coverHtml: string | null): string[] {
   const problems: string[] = [];
-  const resumeKeys = new Set<string>([...RESUME_VIEW_KEYS, "title", "company", "location", "when", "bullets", "role", "link", "degree", "field", "minor", "school", "projects.length"]);
+  const resumeKeys = new Set<string>([...RESUME_VIEW_KEYS, "title", "company", "location", "when", "bullets", "role", "link", "degree", "field", "minor", "concentration", "school", "items", "citation", "projects.length"]);
   const coverKeys = new Set<string>(COVER_VIEW_KEYS);
-  for (const k of placeholdersIn(resumeHtml)) if (!resumeKeys.has(k)) problems.push(`resume.html uses {{${k}}}, which the tool does not provide`);
-  for (const k of REQUIRED_RESUME) if (!placeholdersIn(resumeHtml).includes(k)) problems.push(`resume.html never uses {{${k}}}`);
+  // "x.length" is the count of a list the view offers.
+  for (const k of placeholdersIn(resumeHtml)) if (!resumeKeys.has(k) && !(k.endsWith(".length") && resumeKeys.has(k.slice(0, -".length".length)))) problems.push(`resume.html uses {{${k}}}, which the tool does not provide`);
+  const used = placeholdersIn(resumeHtml);
+  // A page that prints {{email}} itself says how to reach the person, so it needs no {{contact}} line.
+  for (const k of REQUIRED_RESUME) if (!used.includes(k) && !(k === "contact" && used.includes("email"))) problems.push(`resume.html never uses {{${k}}}`);
   if (coverHtml !== null) {
     for (const k of placeholdersIn(coverHtml)) if (!coverKeys.has(k)) problems.push(`cover.html uses {{${k}}}, which the tool does not provide`);
     for (const k of REQUIRED_COVER) if (!placeholdersIn(coverHtml).includes(k)) problems.push(`cover.html never uses {{${k}}}`);

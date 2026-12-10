@@ -17,8 +17,8 @@ import { DOCUMENTS } from "../config.js";
 import type { QueueEntry } from "../jobs/queue.js";
 import type { Profile } from "../profile/schema.js";
 import { foldText, looksLikePdf, pdfText, sha256 } from "./pdfText.js";
-import { resumeView } from "./render.js";
-import { unsupportedClaims, type Tailored } from "./tailor.js";
+import { citationText, resumeView } from "./render.js";
+import { headlineProblems, unsupportedClaims, type Tailored } from "./tailor.js";
 import { jdFingerprint } from "./versions.js";
 
 export type Check = { id: string; ok: boolean; detail: string };
@@ -37,7 +37,7 @@ const overlaps = (a: string, b: string) => a.toLowerCase().includes(b.toLowerCas
 
 /** The profile as one lower-case text, for asking whether it mentions a word at all. */
 export const profileCorpus = (profile: Profile): string =>
-  JSON.stringify({ e: profile.experience, p: profile.projects, s: profile.skills, f: profile.facts, su: profile.summary, ed: profile.education, a: profile.answers }).toLowerCase();
+  JSON.stringify({ e: profile.experience, p: profile.projects, s: profile.skills, f: profile.facts, su: profile.summary, ed: profile.education, a: profile.answers, pub: profile.publications }).toLowerCase();
 
 /** Tools and languages from DOCUMENTS.techTerms that the draft names, in any case, and the profile never does. */
 export function unsupportedTools(t: Tailored, profile: Profile): string[] {
@@ -86,6 +86,9 @@ export function validateResume(i: ValidateInput): ValidationReport {
   add("facts.tools", !tools.length, tools.length ? `tools or languages the profile never mentions: ${tools.join(", ")}` : "every tool and language is in the profile");
   add("facts.entries", !entries.length, entries.length ? entries.slice(0, 6).join("; ") : "employers, titles and projects match the profile");
 
+  const headline = headlineProblems(t, entry.job);
+  add("headline.direction", !headline.length, headline.length ? `the headline is not a role direction: ${headline.join(", ")}` : "the headline is a role direction");
+
   // The PDF itself.
   const bytes = i.pdf?.length ?? 0;
   const isPdf = !!i.pdf && bytes > 0 && looksLikePdf(i.pdf);
@@ -104,6 +107,8 @@ export function validateResume(i: ValidateInput): ValidationReport {
       ...[profile.email].filter((x) => !shows(x)).map((x) => `contact "${x}"`),
       ...view.education.flatMap((e) => [e.school, e.degree, e.when].filter((x) => !shows(x)).map((x) => `education "${x}"`)),
       ...view.experience.filter((e) => e.when && !shows(e.when)).map((e) => `dates "${e.when}" at ${e.company}`),
+      // A paper is printed whole, in the profile's wording, with its status: never left out and never reworded.
+      ...profile.publications.filter((p) => !shows(citationText(p))).map((p) => `publication "${p.title.slice(0, 50)}"`),
     ];
     add("identity", !wrong.length, wrong.length ? `not printed as the profile has it: ${wrong.slice(0, 6).join(", ")}` : "name, contact, education and dates match the profile");
   } else add("identity", false, "cannot be checked without readable text");

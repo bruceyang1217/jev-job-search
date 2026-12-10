@@ -14,7 +14,7 @@ import { jobContext } from "../answers/context.js";
 import type { QueueEntry } from "../jobs/queue.js";
 import type { Profile } from "../profile/schema.js";
 import { hashOf } from "../util/cache.js";
-import { coverHtml, prettyMonth, printPdf, resumeHtml } from "./render.js";
+import { coverHtml, fullSummary, prettyMonth, printPdf, resumeHtml } from "./render.js";
 import { sha256 } from "./pdfText.js";
 import { failures, unsupportedEntries, unsupportedTools, validateResume, type ValidationReport } from "./validate.js";
 import { folderFor, jdFingerprint, jdText, masterFingerprint, readMetadata, type Metadata } from "./versions.js";
@@ -71,12 +71,14 @@ const SYSTEM = [
   "- Every company, title, project, date, number, tool, language, place and credential comes from the candidate's facts. Never add one. A keyword the posting wants and the candidate's facts do not support goes in keywordsMissing, never in the resume.",
   "- Bullets are the candidate's own bullets. You may reorder them, pick the ones that matter for this posting, shorten them, and rewrite one for clarity and impact: lead with a strong verb, put the result first, use the posting's term where the bullet already says the same thing. You may not add a number, a tool, a language or an outcome that the bullet did not have, and you may not make a result bigger than the bullet says.",
   "- Company names, job titles and project names are written exactly as the facts have them.",
+  "- The page prints the candidate's publications itself, exactly as the profile has them. Never write a publication, a co-author, a venue or a result into the summary, a bullet or a cover letter, and never call a paper published or accepted: the profile's status is the only word on it.",
   "- Work authorization, citizenship, education and dates are exactly as given and are not mentioned unless the posting asks.",
   "",
   "What makes it tailored.",
-  "- The headline names the role in the posting's words. The summary says in two or three sentences what the candidate has built and why it fits this posting.",
+  "- The headline is a role direction of two to four words that the facts support, such as \"Backend Software Engineer\" or \"Machine Learning Engineer\". It is never the posting's exact job title, never a level or a number, and never the company's name.",
+  "- The summary is one or two sentences on the direction the candidate brings and why it fits this posting. It does not repeat, paraphrase or reuse a number from any experience or project bullet.",
   "- Skills: only skills the facts hold, ordered by what the posting asks for first. Use the posting's spelling when the facts have the same thing.",
-  "- Experience: every job from the facts, most recent first, with the bullets that speak to this posting. Projects: the ones that speak to it, with their bullets.",
+  "- Experience: every job from the facts, most recent first, with the bullets that speak to this posting. Projects: three or four, the ones closest to the posting, each with its bullets.",
   "- The cover letter must read as the candidate typed it in one go, in the register of the voice rules and the example in them: short plain sentences, mostly under 20 words, concrete things that shipped, no stock phrases of any kind, no dashes as punctuation, no semicolons, no exclamation marks, no lists of three adjectives, no \"not only X but Y\". It says what was built and what the candidate wants to do next, and stops. Under 240 words.",
   "- Cover letter, when asked: greeting, three or four paragraphs, closing. The closing is the sign-off words only (\"Sincerely,\" or \"Thank you for your time,\"); the name is printed under it by the page. Paragraph one names the role and one specific thing from the posting. The middle ties two or three concrete facts to what the posting asks for. The last says what the candidate wants to build there. It reads as the candidate typed it, follows the voice rules, and never claims to have done something the facts do not say. The company's own name and the posting's words are fine; nothing else that is not in the facts.",
   "- Plain words. No hype, no em dashes, no exclamation marks, no first-person in the resume bullets.",
@@ -86,7 +88,7 @@ const SYSTEM = [
 const REVIEW_RULES = [
   "You are now the reviewer. Read the draft as the hiring manager for this posting would, then return the revised document in the same JSON shape.",
   "Cut every sentence that says nothing specific. Each bullet starts with a verb and carries one fact. No bullet repeats another.",
-  "The summary leads with the one thing from the facts that best answers what this posting asks for, in plain words.",
+  "The summary adds direction, not repeated bullets: it names the area the candidate works in and how it fits this posting, in plain words, with no number from a bullet. The headline is a role direction, not the posting's job title.",
   "Skills: the posting's words first, then the rest; nothing the facts do not hold.",
   "Cover letter: the first sentence names something specific about this posting or company, never 'I am applying for'. One paragraph ties two or three facts to the posting's own asks. The last paragraph says what the candidate wants to build there. Three or four short paragraphs, each with something new, under 240 words in all.",
   "Read the letter aloud as the candidate. Any sentence a 20 year old engineer would not say to another engineer gets rewritten in plain words or cut. No stock phrases, no dashes as punctuation, no semicolons, no exclamation marks.",
@@ -116,9 +118,21 @@ export function machineTells(t: Tailored): string[] {
   return tells;
 }
 
+/** Why a headline is not a role direction: the posting's own title, the company's name, or a level or number in it. Empty when it is one. */
+export function headlineProblems(t: Pick<Tailored, "headline">, job: { company: string; title: string }): string[] {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const h = norm(t.headline);
+  const problems: string[] = [];
+  if (h && h === norm(job.title)) problems.push("it is the posting's exact job title");
+  const company = norm(job.company);
+  if (company && h.includes(company)) problems.push("it names the company");
+  if (/\d/.test(t.headline)) problems.push("it has a number or level in it");
+  return problems;
+}
+
 /** The claims a draft makes that the profile does not hold: numbers, and capitalized names of tools, places and companies. */
 export function unsupportedClaims(t: Tailored, profile: Profile, posting: string): string[] {
-  const raw = JSON.stringify({ e: profile.experience, p: profile.projects, s: profile.skills, f: profile.facts, su: profile.summary, ed: profile.education, n: profile.name, l: profile.links, a: profile.address, b: profile.answers }).toLowerCase();
+  const raw = JSON.stringify({ e: profile.experience, p: profile.projects, s: profile.skills, f: profile.facts, su: profile.summary, ed: profile.education, pub: profile.publications, n: profile.name, l: profile.links, a: profile.address, b: profile.answers }).toLowerCase();
   // "18,000+" in the draft and "18,000" in the profile are the same number; "REST APIs" and "REST API" the same thing.
   const corpus = `${raw} ${raw.replace(/(\d),(?=\d{3})/g, "$1")}`;
   const postingCorpus = posting.toLowerCase();
@@ -197,7 +211,7 @@ export function documentsFor(jobId: string, profile?: Profile, entry?: Pick<Queu
   }
 }
 
-const tailorFingerprint = (profile: Profile) => hashOf(`${contextFingerprint(profile)}|${SYSTEM}|${writerLabel()}`);
+const tailorFingerprint = (profile: Profile) => hashOf(`${contextFingerprint(profile)}|${SYSTEM}|${profile.resume.summaryOpening ?? ""}|${writerLabel()}`);
 /** What the resume was written from: the profile, the instructions, the writer and the master resume file. */
 export const sourceFingerprint = (profile: Profile) => hashOf(`${tailorFingerprint(profile)}|${masterFingerprint(profile.resume.path)}`);
 
@@ -261,7 +275,9 @@ async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: TailorOpt
     const saved = JSON.parse(readFileSync(have.json, "utf8")) as { tailored: Tailored };
     return { ...have, tailored: saved.tailored, reused: true };
   }
-  const system = `${SYSTEM}\n\nThe candidate:\n${JSON.stringify(candidateContext(profile), null, 1)}`;
+  const opening = profile.resume.summaryOpening?.trim();
+  const printedOpening = opening ? `\n\nThe page prints this at the start of the summary: "${opening}" Write the summary field as only what follows it, and do not repeat any part of that opening.` : "";
+  const system = `${SYSTEM}${printedOpening}\n\nThe candidate:\n${JSON.stringify(candidateContext(profile), null, 1)}`;
   const job = jobContext(entry);
   const posting = `${entry.job.company} ${entry.job.title} ${entry.job.description ?? ""}`;
   const write = (p: string) => (opts.write ?? runWriter)(p, system, { purpose: "tailor", jobId: entry.job.id });
@@ -277,11 +293,13 @@ async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: TailorOpt
   const allClaims = (t: Tailored) => [...new Set([...unsupportedClaims(t, profile, posting), ...unsupportedTools(t, profile), ...unsupportedEntries(t, profile)])];
   let claims = allClaims(tailored);
   let tells = machineTells(tailored);
-  if (claims.length || tells.length) {
+  let headline = headlineProblems(tailored, entry.job);
+  if (claims.length || tells.length || headline.length) {
     prompt = JSON.stringify(
       {
         job,
         write_cover_letter: opts.cover,
+        ...(headline.length ? { rewrite_the_headline: `${headline.join(" and ")}. Write a role direction of two to four words instead, such as the kind of engineer the facts support.` } : {}),
         ...(claims.length ? { remove_these_claims_the_facts_do_not_support: claims } : {}),
         ...(tells.length ? { rewrite_the_cover_letter_without: tells, how: "Say the same things the way the candidate talks: short, plain, first person, the register of the voice rules. Do not swap one stock phrase for another." } : {}),
         previous_draft: tailored,
@@ -294,6 +312,7 @@ async function tailorJobNow(profile: Profile, entry: QueueEntry, opts: TailorOpt
     // the person exactly what it claimed. It fails there and is never attached.
     claims = allClaims(tailored);
     tells = machineTells(tailored);
+    headline = headlineProblems(tailored, entry.job);
     if (tells.length) throw new Error(`the cover letter still reads as machine-written: ${tells.slice(0, 5).join(", ")}`);
   }
   const dir = documentsDir(entry);
@@ -365,7 +384,7 @@ export function trimOnce(t: Tailored): Tailored | null {
 
 /** The resume as plain Markdown, next to the PDF, for reading and for pasting. */
 export function resumeMarkdown(profile: Profile, t: Tailored): string {
-  const lines = [`# ${profile.name.first} ${profile.name.last}`, t.headline, "", t.summary, "", `**Skills:** ${t.skills.join(", ")}`, "", "## Experience"];
+  const lines = [`# ${profile.name.first} ${profile.name.last}`, t.headline, "", fullSummary(profile, t), "", `**Skills:** ${t.skills.join(", ")}`, "", "## Experience"];
   for (const e of t.experience) {
     const src = profile.experience.find((x) => x.company.toLowerCase().includes(e.company.toLowerCase()) || e.company.toLowerCase().includes(x.company.toLowerCase()));
     lines.push("", `**${e.title}**, ${e.company}${src ? ` (${prettyMonth(src.start)} to ${src.current ? "present" : prettyMonth(src.end)})` : ""}`);

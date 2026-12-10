@@ -49,6 +49,10 @@ export const ProfileSchema = z.object({
         school: z.string(),
         degree: z.string(),
         field: z.string(),
+        /** Printed under the degree on a resume: "Machine Learning". */
+        concentration: z.string().optional(),
+        /** Where the school is, printed on a resume: "Boston, MA". */
+        location: z.string().optional(),
         /** Other names the same field goes by, tried in this order on a list that does not have `field` ("Computer Science" for "Computing Science"). A box that takes any text still gets `field`. */
         fieldAlso: z.array(z.string()).optional(),
         minor: z.string().optional(),
@@ -94,6 +98,8 @@ export const ProfileSchema = z.object({
     languages: z.array(z.string()),
     frameworks: z.array(z.string()),
     tools: z.array(z.string()),
+    /** How a resume groups the skills above, in print order. A skill outside every group is printed under "Other". */
+    groups: z.array(z.object({ name: z.string().min(1), items: z.array(z.string().min(1)) })).optional(),
   }),
   spokenLanguages: z.array(z.object({ name: z.string(), level: z.string() })),
   workAuthorization: z.object({
@@ -148,7 +154,27 @@ export const ProfileSchema = z.object({
     /** Absolute path on the machine that runs the browser. */
     path: z.string(),
     filename: z.string(),
+    /** Printed at the start of every tailored resume's summary, as the person wrote it. The writer adds only what follows. */
+    summaryOpening: z.string().min(10).max(160).optional(),
+    /** The place printed on a resume's contact line, when it differs from the mailing address. */
+    city: z.string().min(2).max(60).optional(),
   }),
+  /**
+   * Papers, in print order. The wording of the status is fixed by `status` and is never the writer's:
+   * a paper is "submitted" and "under review" until the person sets it to "accepted".
+   */
+  publications: z
+    .array(
+      z.object({
+        authors: z.array(z.string().min(1)).min(1),
+        /** The author, as written in `authors`, whose name is printed in bold. */
+        self: z.string().min(1),
+        title: z.string().min(5),
+        venue: z.string().min(2),
+        status: z.enum(["submitted", "accepted"]).default("submitted"),
+      }),
+    )
+    .default([]),
   /** An academic transcript, attached only to a file box that asks for one. Leave it out and such a form is held for you. */
   transcript: z.object({ path: z.string() }).optional(),
   /** Three or four sentences used as the candidate side of every JEV rating call. */

@@ -10,6 +10,11 @@ export type View = Record<string, unknown>;
 
 const lookup = (stack: unknown[], key: string): unknown => {
   if (key === ".") return stack[stack.length - 1];
+  // "projects.length" is how many there are, so a heading can be printed only when there is one.
+  if (key.endsWith(".length")) {
+    const list = lookup(stack, key.slice(0, -".length".length));
+    return Array.isArray(list) ? list.length : undefined;
+  }
   for (let i = stack.length - 1; i >= 0; i--) {
     const ctx = stack[i];
     if (ctx && typeof ctx === "object" && key in (ctx as Record<string, unknown>)) return (ctx as Record<string, unknown>)[key];
@@ -59,7 +64,7 @@ export function renderTemplate(template: string, view: View): string {
 }
 
 /** The names a template may use, so a custom one can be checked before it is trusted with a real job. */
-export const RESUME_VIEW_KEYS = ["name", "headline", "contact", "summary", "skills", "skillList", "experience", "projects", "education"] as const;
+export const RESUME_VIEW_KEYS = ["name", "headline", "contact", "phone", "email", "home", "linkedin", "github", "website", "summary", "skills", "skillList", "skillGroups", "experience", "projects", "publications", "education"] as const;
 export const COVER_VIEW_KEYS = ["name", "contact", "date", "company", "role", "greeting", "paragraphs", "closing"] as const;
 
 /** The placeholders a template refers to. */

@@ -100,7 +100,7 @@ const draftFor = (jobId: string): Tailored => {
   const ml = jobId.startsWith("ml");
   return Tailored.parse({
     requirements: ml ? { required: ["Python", "PyTorch", "computer vision"], preferred: ["TensorRT", "ROS"] } : { required: ["TypeScript", "React", "Node.js"], preferred: ["shipping web products"] },
-    headline: ml ? "Computer Vision Engineer" : "Software Engineer",
+    headline: ml ? "Machine Learning Engineer" : "Software Engineer",
     summary: ml ? "MS student in Electrical and Computer Engineering with a machine learning concentration, building perception models in PyTorch and OpenCV." : "MS student in Electrical and Computer Engineering who has built React dashboards and Node.js services.",
     skills: ml ? ["PyTorch", "Python", "OpenCV", "TensorRT", "ROS", "C++", "Docker"] : ["TypeScript", "React", "Node.js", "Docker", "Python", "Git"],
     experience: ml
@@ -134,7 +134,7 @@ describe("the writer's reply is held to the shape asked for", () => {
     const replies = ["Sure! Here is your resume.", '{"headline": "x"}', JSON.stringify(draftFor("ml1"))];
     const asked: string[] = [];
     const t = await draftWith(async (p) => (asked.push(p), replies.shift() ?? ""), "write it");
-    expect(t.headline).toBe("Computer Vision Engineer");
+    expect(t.headline).toBe("Machine Learning Engineer");
     expect(asked).toHaveLength(3);
     expect(asked[1]).toMatch(/could not be used: the writer did not return JSON/);
     expect(asked[2]).toMatch(/not in the expected shape/);
@@ -229,7 +229,7 @@ describe.skipIf(!hasChrome)("tailored resumes, printed and validated", () => {
     const masterSha = sha256(master);
     const d = await tailorJob(profile, ML, { cover: false, fresh: true });
     const text = pdfText(readFileSync(d.resume)).text;
-    for (const s of [`${profile.name.first} ${profile.name.last}`, profile.email, "Example University", "Master of Science", "May 2026 to Aug 2026", "May 2027"]) expect(foldText(text)).toContain(foldText(s));
+    for (const s of [`${profile.name.first} ${profile.name.last}`, profile.email, "Example University", "Master of Science", "May 2026 - Aug 2026", "Expected May 2027"]) expect(foldText(text)).toContain(foldText(s));
     expect(sha256(master)).toBe(masterSha);
     // The same file printed for a draft that renamed the title fails identity and facts.
     const t = { ...d.tailored, experience: d.tailored.experience.map((e, i) => (i === 0 ? { ...e, title: "Lead ML Engineer" } : e)) };

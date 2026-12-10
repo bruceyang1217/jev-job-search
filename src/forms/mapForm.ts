@@ -144,12 +144,17 @@ const CONSENT_GAP = new RegExp(
 /** True when a checkbox, with the question it sits under, asks for consent to recording, data sharing, marketing or SMS. */
 export const isConsentGap = (f: Pick<DumpedField, "label" | "section" | "hint" | "name">): boolean => CONSENT_GAP.test(`${f.label} ${f.section ?? ""} ${f.hint ?? ""} ${f.name ?? ""}`);
 
-/** The selectors, among answers the writer or the memory gave, that tick a consent box the tool must not tick. */
-export function consentTicks(answers: { selector: string; value: string }[], fieldOf: (selector: string) => DumpedField | undefined): string[] {
+/**
+ * The selectors, among answers the writer or the memory gave, that the tool must not give: a tick on a consent checkbox, and
+ * any answer, Yes or No, to a dropdown, radio or combobox question about recording, data sharing, marketing or SMS.
+ */
+export function consentAnswers(answers: { selector: string; value: string }[], fieldOf: (selector: string) => DumpedField | undefined): string[] {
   return answers
     .filter((a) => {
       const f = fieldOf(a.selector);
-      return !!f && f.kind === "checkbox" && /^(true|yes|1|on|checked)$/i.test(a.value) && isConsentGap(f);
+      if (!f || !isConsentGap(f)) return false;
+      if (f.kind === "checkbox") return /^(true|yes|1|on|checked)$/i.test(a.value);
+      return f.kind === "select" || f.kind === "radio" || f.kind === "combobox";
     })
     .map((a) => a.selector);
 }
@@ -576,6 +581,8 @@ export function planField(f: DumpedField, answer: Answer | undefined, profile: P
       if (f.required) return { ...base, action: "review", key: "unknown", value: null, confidence: a.confidence, note: "required but no option fits" };
       return { ...base, action: "skip", key: "leave_blank", value: null, confidence: a.confidence, note: "optional, left unselected" };
     }
+    // A dropdown or radio question about recording, data sharing, marketing or SMS is never answered by the tool, Yes or No.
+    if (isConsentGap(f)) return { ...base, action: "review", key: "unknown", value: null, confidence: a.confidence, note: "consent to recording, data sharing, marketing or messages is yours to give" };
     const idx = parseInt(a.choice.replace(/^o/, ""), 10);
     const opt = f.options[idx];
     if (!opt) return { ...base, action: "review", key: "unknown", value: null, confidence: 0, note: "option index out of range" };

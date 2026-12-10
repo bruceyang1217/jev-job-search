@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ProfileSchema } from "../src/profile/schema.js";
 import { PROFILE_KEYS, profileFacts, valueFor } from "../src/profile/fieldKeys.js";
-import { alternatesFor, datePart, approvesAgreements, authForCountry, categoryOf, consentTicks, educationDatePlan, employmentDatePlan, fileBoxWants, gateAnswer, hasChoosableOptions, isConsentGap, isSlotChoice, planField, questionsFor, sectionOf, valueForJob } from "../src/forms/mapForm.js";
+import { alternatesFor, datePart, approvesAgreements, authForCountry, categoryOf, consentAnswers, educationDatePlan, employmentDatePlan, fileBoxWants, gateAnswer, hasChoosableOptions, isConsentGap, isSlotChoice, planField, questionsFor, sectionOf, valueForJob } from "../src/forms/mapForm.js";
 import { FieldsDump, isApplicationForm, type DumpedField } from "../src/forms/fields.js";
 import type { Job } from "../src/jobs/normalize.js";
 
@@ -126,16 +126,46 @@ describe("questionsFor", () => {
     // A box JEV would leave unticked stays unticked.
     expect(planField(field({ kind: "checkbox", label: "Send me marketing emails" }), { type: "noul", noul: 0.02, confidence: 0.98 } as never, profile, j)).toMatchObject({ action: "skip", key: "unchecked" });
   });
-  it("drops a consent tick the writer or the memory gave, and keeps the others", () => {
+  it("sends a dropdown or radio question about recording, data sharing, marketing or SMS to review, Yes or No", () => {
+    const j = job(["Toronto, ON"]);
+    const yesNo = [{ value: "1", label: "Yes" }, { value: "0", label: "No" }];
+    const pick = (choice: string) => ({ type: "choice", choice, confidence: 0.99, probabilities: {} }) as never;
+    const questions = [
+      "I consent to my interview being recorded via a third-party tool",
+      "May we send you text messages about your application?",
+      "Do you agree to receive marketing emails and job alerts?",
+      "Do you consent to us sharing your information with our partners?",
+      "Would you like to join our talent community for future roles?",
+    ];
+    for (const label of questions) {
+      for (const kind of ["select", "radio", "combobox"] as const) {
+        for (const choice of ["o0", "o1"]) {
+          expect(planField(field({ kind, label, options: yesNo, required: true }), pick(choice), profile, j), `${kind} ${label} ${choice}`).toMatchObject({ action: "review", value: null });
+        }
+      }
+    }
+    // The option may say it in its own words, under a question that is only a heading.
+    expect(planField(field({ kind: "radio", label: "Consent", section: "Interview recording", options: [{ value: "a", label: "I consent" }, { value: "b", label: "I do not consent" }], required: true }), pick("o1"), profile, j)).toMatchObject({ action: "review" });
+    // An unrelated Yes/No question is still answered.
+    expect(planField(field({ kind: "select", label: "Are you at least 18 years of age?", options: yesNo, required: true }), pick("o0"), profile, j)).toMatchObject({ action: "fill" });
+  });
+  it("drops a consent answer the writer or the memory gave, and keeps the others", () => {
+    const yesNo = [{ value: "1", label: "Yes" }, { value: "0", label: "No" }];
     const fields = [
       field({ selector: "#rec", kind: "checkbox", label: "Yes", section: "I consent to my interview being recorded" }),
       field({ selector: "#true", kind: "checkbox", label: "I certify the information above is true" }),
       field({ selector: "#sms", kind: "checkbox", label: "Text messages about my application" }),
       field({ selector: "#why", kind: "textarea", label: "Why do you want to share your data" }),
+      field({ selector: "#bh", kind: "select", label: "I consent to my interview being recorded via BrightHire", options: yesNo }),
+      field({ selector: "#mk", kind: "radio", label: "Yes", section: "Send me marketing emails", options: yesNo }),
+      field({ selector: "#age", kind: "select", label: "Are you at least 18 years of age?", options: yesNo }),
     ];
     const of = (s: string) => fields.find((f) => f.selector === s);
-    const answers = [{ selector: "#rec", value: "true" }, { selector: "#true", value: "true" }, { selector: "#sms", value: "false" }, { selector: "#why", value: "true" }];
-    expect(consentTicks(answers, of)).toEqual(["#rec"]);
+    const answers = [
+      { selector: "#rec", value: "true" }, { selector: "#true", value: "true" }, { selector: "#sms", value: "false" }, { selector: "#why", value: "true" },
+      { selector: "#bh", value: "Yes" }, { selector: "#mk", value: "No" }, { selector: "#age", value: "Yes" },
+    ];
+    expect(consentAnswers(answers, of)).toEqual(["#rec", "#bh", "#mk"]);
   });
   it("still ticks the acknowledgement that the application is true and that the privacy notice was read", () => {
     const j = job(["Toronto, ON"]);

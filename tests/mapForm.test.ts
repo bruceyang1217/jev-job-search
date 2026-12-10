@@ -486,3 +486,25 @@ describe("a posting that names its state in full", () => {
     expect(valueForJob(profile, nc, "requires_sponsorship", "Will you require sponsorship to work in the country this role is based?")).toBe("Yes");
   });
 });
+
+describe("authorization that belongs to one employer", () => {
+  const us = job(["Austin, TX"]);
+  const cpt = { ...profile, workAuthorization: { ...profile.workAuthorization, authorizedWithSponsorshipLater: ["United States"], employerSpecific: true } };
+  const noCpt = { ...profile, workAuthorization: { ...profile.workAuthorization, authorizedWithSponsorshipLater: ["United States"] } };
+  const anyEmployer = field({ kind: "select", label: "Are you legally authorized to work in the U.S. for any employer?", required: true });
+  const generic = field({ kind: "select", label: "Are you legally authorized to work in the United States?", required: true });
+  it("answers No to working for any employer, and Yes to being authorized, while the permit is the employer's", () => {
+    expect(gateAnswer(anyEmployer, "Yes", cpt, us)).toMatch(/does not match the profile/);
+    expect(gateAnswer(anyEmployer, "No", cpt, us)).toBeNull();
+    expect(gateAnswer(generic, "Yes", cpt, us)).toBeNull();
+    expect(gateAnswer(generic, "No", cpt, us)).toMatch(/does not match the profile/);
+  });
+  it("leaves the any-employer question as it was when the profile says nothing about it", () => {
+    expect(gateAnswer(anyEmployer, "Yes", noCpt, us)).toBeNull();
+  });
+  it("does not change the answer for a country where the permit is not the employer's", () => {
+    const ca = field({ kind: "select", label: "Are you authorized to work in Canada for any employer?" });
+    expect(gateAnswer(ca, "Yes", cpt, job(["Toronto, ON"]))).toBeNull();
+    expect(gateAnswer(ca, "No", cpt, job(["Toronto, ON"]))).toMatch(/does not match the profile/);
+  });
+});

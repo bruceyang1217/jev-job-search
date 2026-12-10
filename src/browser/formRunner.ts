@@ -8,6 +8,7 @@
 import path from "node:path";
 import { BROWSER, FORM, MEMORY, RUN } from "../config.js";
 import { isApplicationForm, type DumpedField, type FieldsDump, type FillPlan } from "../forms/fields.js";
+import { checkWrittenAnswer, isWrittenAnswer } from "../answers/claims.js";
 import { consentAnswers, gateAnswer, isAgentBait, hasChoosableOptions, mapForm } from "../forms/mapForm.js";
 import { decidePageState } from "../forms/pageState.js";
 import type { JevClient } from "../jev/client.js";
@@ -550,6 +551,18 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
       const dropped = new Set(consent);
       const names = consent.map((s) => (dumped(s)?.section || dumped(s)?.label || s).slice(0, 60));
       resolution = { ...resolution, verdict: "needs_review", reason: [resolution.reason, `consent to recording, data sharing, marketing or messages is yours to give: ${names.join("; ")}`].filter(Boolean).join(" "), answers: resolution.answers.filter((a) => !dropped.has(a.selector)) };
+    }
+    // A written answer is checked against the profile like a resume: a number, tool, project detail, result or reason the profile lacks holds it for the person.
+    const written = resolution.answers.filter((a) => isWrittenAnswer(dumped(a.selector)?.kind ?? "", a.value));
+    if (written.length) {
+      const job = entry?.job ?? { company: r.company, title: r.title };
+      const checks = await Promise.all(written.map(async (a) => ({ selector: a.selector, ...(await checkWrittenAnswer(opts.jev, profile, job, withQuestion(a.selector, dumped(a.selector)?.label ?? ""), a.value)) })));
+      const held = checks.filter((c) => c.holds);
+      if (held.length) {
+        const dropped = new Set(held.map((c) => c.selector));
+        const why = held.map((c) => `${(dumped(c.selector)?.label ?? c.selector).slice(0, 50)}: ${c.why.slice(0, 3).join("; ")}`);
+        resolution = { ...resolution, verdict: "needs_review", reason: [resolution.reason, `a written answer says something your profile does not, so it is yours to write: ${why.join(" | ")}`].filter(Boolean).join(" "), answers: resolution.answers.filter((a) => !dropped.has(a.selector)) };
+      }
     }
     const fills: Fill[] = resolution.answers
       .map((a) => ({ selector: a.selector, kind: open.get(a.selector)?.kind ?? "text", value: a.value }))

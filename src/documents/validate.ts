@@ -41,8 +41,13 @@ export const profileCorpus = (profile: Profile): string =>
 
 /** Tools and languages from DOCUMENTS.techTerms that the draft names, in any case, and the profile never does. */
 export function unsupportedTools(t: Tailored, profile: Profile): string[] {
+  return textTools([t.summary, ...t.skills, ...t.experience.flatMap((e) => e.bullets), ...t.projects.flatMap((p) => p.bullets)].join("\n"), profile);
+}
+
+/** Tools and languages from DOCUMENTS.techTerms that one piece of text names, in any case, and the profile never does. */
+export function textTools(source: string, profile: Profile): string[] {
   const corpus = profileCorpus(profile);
-  const text = [t.summary, ...t.skills, ...t.experience.flatMap((e) => e.bullets), ...t.projects.flatMap((p) => p.bullets)].join("\n").toLowerCase();
+  const text = source.toLowerCase();
   const has = (hay: string, term: string) => new RegExp(`(^|[^a-z0-9+#.])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9+#])`).test(hay);
   return DOCUMENTS.techTerms.filter((term) => has(text, term) && !has(corpus, term));
 }

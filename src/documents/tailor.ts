@@ -131,7 +131,7 @@ export function headlineProblems(t: Pick<Tailored, "headline">, job: { company: 
 }
 
 /** The claims a draft makes that the profile does not hold: numbers, and capitalized names of tools, places and companies. */
-export function unsupportedClaims(t: Tailored, profile: Profile, posting: string): string[] {
+function claimChecker(profile: Profile, posting: string) {
   const raw = JSON.stringify({ e: profile.experience, p: profile.projects, s: profile.skills, f: profile.facts, su: profile.summary, ed: profile.education, pub: profile.publications, n: profile.name, l: profile.links, a: profile.address, b: profile.answers }).toLowerCase();
   // "18,000+" in the draft and "18,000" in the profile are the same number; "REST APIs" and "REST API" the same thing.
   const corpus = `${raw} ${raw.replace(/(\d),(?=\d{3})/g, "$1")}`;
@@ -161,6 +161,19 @@ export function unsupportedClaims(t: Tailored, profile: Profile, posting: string
       });
     }
   };
+  return { bad, check, known, plain, corpus };
+}
+
+/** The numbers and capitalized names in one piece of free text that the profile (or, for a form answer, the posting) does not hold. */
+export function textClaims(text: string, profile: Profile, posting: string): string[] {
+  const { bad, check } = claimChecker(profile, posting);
+  check(text, true);
+  return [...bad];
+}
+
+/** The claims a draft makes that the profile does not hold: numbers, and capitalized names of tools, places and companies. */
+export function unsupportedClaims(t: Tailored, profile: Profile, posting: string): string[] {
+  const { bad, check, known, plain, corpus } = claimChecker(profile, posting);
   check(t.headline, true);
   check(t.summary, true);
   // A skill is a phrase; it is the profile's when every word of it that carries meaning is.

@@ -681,6 +681,14 @@ export function writerName(backend: WriterBackend = writerBackend()): { name: st
   return { name: "Claude", how: "Claude Code on your subscription", billed: false };
 }
 
+/** The claim check on written form answers (src/answers/claims.ts). */
+export const CLAIMS = {
+  /** A text answer at least this long is prose about the candidate and is checked. Shorter ones are values: a date, a notice period, "Negotiable". */
+  minChars: 60,
+  /** JEV's chance that an answer says something the profile does not, above which the answer is held for the person. */
+  holdAbove: 0.5,
+} as const;
+
 /** The answer memory: what the writer already answered, reused instead of asked again. */
 export const MEMORY = {
   enabled: true,

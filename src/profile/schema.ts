@@ -116,6 +116,12 @@ export const ProfileSchema = z.object({
      * `authorizedCountries` names it as well.
      */
     authorizedWithSponsorshipLater: z.array(z.string()).optional(),
+    /**
+     * True when the permission to work in `authorizedWithSponsorshipLater` belongs to one employer (US
+     * F-1 CPT, for example). A question whether they may work "for any employer" is then answered No,
+     * while one whether they are authorized to work there is still Yes.
+     */
+    employerSpecific: z.boolean().optional(),
     /** Whether sponsorship would be needed in any country not listed above. */
     requiresSponsorshipElsewhere: z.boolean(),
     /** One sentence, used verbatim when a form asks to explain status. */

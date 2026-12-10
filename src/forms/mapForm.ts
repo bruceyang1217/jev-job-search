@@ -235,8 +235,13 @@ export function truthFor(category: Category, label: string, profile: Profile, jo
   const country = countryOf(label, job, profile);
   if (!country) return null;
   const auth = authForCountry(profile, country);
+  // A permit tied to one employer is not permission to work for any employer.
+  if (category === "authorization" && profile.workAuthorization.employerSpecific && ANY_EMPLOYER.test(label) && sponsorshipLater(profile).some((c) => country.toLowerCase().includes(c.toLowerCase()))) return "No";
   return category === "authorization" ? auth.authorized : category === "sponsorship" ? auth.requires_sponsorship : null;
 }
+
+/** A question that asks whether the person may work for any employer, not for the one they work for now. */
+const ANY_EMPLOYER = /\b(?:for|with|at) any (?:employer|company|organi[sz]ation)\b|\bany employer\b|not (?:tied|limited) to (?:a|one|your) (?:specific |single )?employer/i;
 
 /** True when the person's standing answers say the tool may accept agreements for them. */
 export const approvesAgreements = (profile: Profile): boolean => profile.answers.some((a) => /agreement|acknowledg|terms|attestation/i.test(a.question) && /\b(i agree|tick)\b/i.test(a.answer));

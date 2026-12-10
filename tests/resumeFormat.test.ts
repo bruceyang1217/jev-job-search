@@ -73,6 +73,14 @@ describe("the summary opening", () => {
   });
 });
 
+describe("a project's use-for line", () => {
+  it("is optional and kept as the person wrote it", () => {
+    const base = { name: "Example App", role: "", start: "", end: "", bullets: ["Built and launched an iOS app."] };
+    const p = profile({ projects: [base, { ...base, name: "Other", useFor: "AI and robotics roles only." }] });
+    expect(p.projects.map((x) => x.useFor)).toEqual([undefined, "AI and robotics roles only."]);
+  });
+});
+
 describe("the headline", () => {
   const job = { company: "Affirm", title: "Software Engineer 1 - Backend" };
   it("accepts a role direction", () => {

@@ -92,6 +92,8 @@ export const ProfileSchema = z.object({
       end: z.string(),
       link: z.string().optional(),
       bullets: z.array(z.string()),
+      /** The kinds of posting this project is for, in the person's words. A tailored resume includes it only for such a posting. */
+      useFor: z.string().optional(),
     }),
   ),
   skills: z.object({

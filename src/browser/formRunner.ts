@@ -130,6 +130,11 @@ function notePicks(plan: FillPlan, fills: Fill[]): void {
   }
 }
 
+/** The selectors of reviews, held for the person, that the page now shows a value for: the person's own answers. */
+export function settledByPerson(reviews: { selector: string }[], fields: { selector: string }[], shown: string[]): string[] {
+  return reviews.filter((x) => !!shown[fields.findIndex((f) => f.selector === x.selector)]?.trim()).map((x) => x.selector);
+}
+
 /** What a list says when the answer it was given is not one of its choices. */
 export const UNFIT = /opens a list of its own|no option matches/;
 
@@ -478,13 +483,20 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
     for (const x of [...r.failed, ...(r.leftBlank ?? [])]) if (dumped(x.selector)?.kind !== "file") add(x.selector, x.why);
     const before = await shownValues(page, plan.fields.map((f) => f.selector));
     const statesBefore = await controlStates(page, plan.fields.map((f) => f.selector));
+    // A field the tool held for the person and the page now shows a value for was settled by the person: the writer is not asked, and cannot overwrite it.
+    for (const s of settledByPerson(plan.reviews, plan.fields, before)) open.delete(s);
     for (const f of emptyRequiredFields(d, plan, before, statesBefore)) add(f.selector, "required and still empty");
     // An option is shown with its question, so Claude can see which choice a group already holds.
     const withQuestion = (selector: string, label: string) => {
       const f = dumped(selector);
       return f && (f.kind === "checkbox" || f.kind === "radio") && f.section && f.section !== label ? `${f.section} / ${label}` : label;
     };
-    const filled = plan.fields.map((f, i) => ({ label: withQuestion(f.selector, f.label), value: before[i] ?? "" })).filter((f) => f.value && f.label);
+    // What the writer is told is already filled never includes a question aimed at an AI agent, or the person's answer to it.
+    const filled = plan.fields
+      .filter((f) => { const x = dumped(f.selector); return !(x && isAgentBait(x)); })
+      .map((f) => ({ f, i: plan.fields.indexOf(f) }))
+      .map(({ f, i }) => ({ label: withQuestion(f.selector, f.label), value: before[i] ?? "" }))
+      .filter((f) => f.value && f.label);
     const openFields = [...open.values()];
     const company = entry?.job.company ?? r.company;
     const fingerprint = contextFingerprint(profile);

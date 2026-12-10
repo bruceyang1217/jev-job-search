@@ -39,3 +39,14 @@ describe("the page after Submit, kept in the run report", () => {
     writeFileSync(path.join(tmp, "unused.txt"), "");
   });
 });
+
+import { settledByPerson } from "../src/browser/formRunner.js";
+
+describe("a held field the person filled in", () => {
+  it("is settled, so the writer is not asked about it, and an empty or unknown one is not", () => {
+    const fields = [{ selector: "#a" }, { selector: "#b" }, { selector: "#c" }];
+    const reviews = [{ selector: "#a" }, { selector: "#b" }, { selector: "#zzz" }];
+    expect(settledByPerson(reviews, fields, ["No", "", "Yes"])).toEqual(["#a"]);
+    expect(settledByPerson(reviews, fields, ["  ", "x", ""])).toEqual(["#b"]);
+  });
+});

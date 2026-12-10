@@ -119,7 +119,42 @@ const WORKPLACE_Q = /\brelocat|\bon[- ]?site\b|\bin[- ](?:the[- ])?office\b|\bin
 const BOTH_NAMES = /\bfirst\b[^.]{0,12}\blast\b|\bfull name\b/i;
 /** A box that says the person goes by a name other than their legal one. */
 const PREFERRED_NAME_BOX = /\b(i have|i use|i go by)\b[^.]{0,30}\b(preferred|different|another) name\b/i;
-const ROUTINE_AGREEMENT = /\b(privacy|true|accurate|correct|complete|information (?:i|provided|above)|data (?:protection|processing))/i;
+const MEDIA = "interviews?|calls?|videos?|audio|sessions?|meetings?|conversations?";
+/**
+ * A box that consents to being recorded, to sharing or keeping the person's data, to marketing or job alerts, or to
+ * messages by SMS. Ticking one is the person's to do, whatever JEV, the writer or the memory says.
+ */
+const CONSENT_GAP = new RegExp(
+  [
+    `\\b(?:record(?:ed|ing|ings)?|transcri\\w*)\\b[^.]{0,60}\\b(?:${MEDIA})\\b`,
+    `\\b(?:${MEDIA})\\b[^.]{0,60}\\brecord(?:ed|ing|ings)?\\b`,
+    "\\bshar(?:e|ed|es|ing)\\b[^.]{0,60}\\b(?:data|information|details|profile|resume|application)\\b",
+    "\\b(?:data|information|details|profile|resume|application)\\b[^.]{0,60}\\bshar(?:e|ed|ing)\\b",
+    "third[- ]part(?:y|ies)",
+    "\\b(?:affiliates?|partners?)\\b[^.]{0,40}\\b(?:share|disclos|provide|receive)",
+    "\\btalent (?:community|pool|network)\\b",
+    "\\b(?:future|other) (?:job )?(?:opportunit|roles|positions|openings)",
+    "\\b(?:keep|retain|store)\\b[^.]{0,30}\\b(?:my|your) (?:data|information|details|resume)\\b",
+    "\\bmarketing\\b|\\bpromotional\\b|\\bnewsletters?\\b|\\bjob alerts?\\b|\\bsubscribe\\b",
+    "\\bsms\\b|\\btext messag|\\btexting\\b|\\bwhatsapp\\b",
+  ].join("|"),
+  "i",
+);
+
+/** True when a checkbox, with the question it sits under, asks for consent to recording, data sharing, marketing or SMS. */
+export const isConsentGap = (f: Pick<DumpedField, "label" | "section" | "hint" | "name">): boolean => CONSENT_GAP.test(`${f.label} ${f.section ?? ""} ${f.hint ?? ""} ${f.name ?? ""}`);
+
+/** The selectors, among answers the writer or the memory gave, that tick a consent box the tool must not tick. */
+export function consentTicks(answers: { selector: string; value: string }[], fieldOf: (selector: string) => DumpedField | undefined): string[] {
+  return answers
+    .filter((a) => {
+      const f = fieldOf(a.selector);
+      return !!f && f.kind === "checkbox" && /^(true|yes|1|on|checked)$/i.test(a.value) && isConsentGap(f);
+    })
+    .map((a) => a.selector);
+}
+
+const ROUTINE_AGREEMENT =/\b(privacy|true|accurate|correct|complete|information (?:i|provided|above)|data (?:protection|processing))/i;
 
 export type Category = "contact_other" | "authorization" | "sponsorship" | "agreement" | "general";
 
@@ -520,6 +555,10 @@ export function planField(f: DumpedField, answer: Answer | undefined, profile: P
         : { ...base, action: "skip", key: "unchecked", value: null, confidence: 1, note: "the profile gives no other name" };
     }
     const p = (answer as NoulAnswer).noul;
+    // Consent to recording, data sharing, marketing or SMS is never ticked by the tool. A box JEV would leave unticked stays so.
+    if (isConsentGap(f) && p > FORM.gates.leave) {
+      return { ...base, action: "review", key: "unknown", value: null, confidence: p, note: "consent to recording, data sharing, marketing or messages is yours to give" };
+    }
     if (p >= FORM.gates.tick) {
       // Accepting an agreement is the person's: the tool ticks it when their standing answers say so, or when it only says the application is true.
       if (categoryOf(f) === "agreement" && !ROUTINE_AGREEMENT.test(f.label) && !approvesAgreements(profile)) {

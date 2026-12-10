@@ -8,7 +8,7 @@
 import path from "node:path";
 import { BROWSER, FORM, MEMORY, RUN } from "../config.js";
 import { isApplicationForm, type DumpedField, type FieldsDump, type FillPlan } from "../forms/fields.js";
-import { gateAnswer, hasChoosableOptions, mapForm } from "../forms/mapForm.js";
+import { consentTicks, gateAnswer, hasChoosableOptions, mapForm } from "../forms/mapForm.js";
 import { decidePageState } from "../forms/pageState.js";
 import type { JevClient } from "../jev/client.js";
 import { applyUrlFor, greenhouseFallbackUrl, type Job } from "../jobs/normalize.js";
@@ -529,6 +529,13 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
         const dropped = new Set(refused.map((x) => x.selector));
         resolution = { ...resolution, verdict: "needs_review", reason: [resolution.reason, ...refused.map((x) => x.why)].filter(Boolean).join(" "), answers: resolution.answers.filter((a) => !dropped.has(a.selector)) };
       }
+    }
+    // A tick on consent to recording, data sharing, marketing or SMS is never made, whoever gave the answer: it is left for the person.
+    const consent = consentTicks(resolution.answers, dumped);
+    if (consent.length) {
+      const dropped = new Set(consent);
+      const names = consent.map((s) => (dumped(s)?.section || dumped(s)?.label || s).slice(0, 60));
+      resolution = { ...resolution, verdict: "needs_review", reason: [resolution.reason, `consent to recording, data sharing, marketing or messages is yours to give: ${names.join("; ")}`].filter(Boolean).join(" "), answers: resolution.answers.filter((a) => !dropped.has(a.selector)) };
     }
     const fills: Fill[] = resolution.answers
       .map((a) => ({ selector: a.selector, kind: open.get(a.selector)?.kind ?? "text", value: a.value }))

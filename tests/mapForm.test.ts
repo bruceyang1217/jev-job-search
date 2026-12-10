@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ProfileSchema } from "../src/profile/schema.js";
 import { PROFILE_KEYS, profileFacts, valueFor } from "../src/profile/fieldKeys.js";
-import { alternatesFor, datePart, approvesAgreements, authForCountry, categoryOf, educationDatePlan, employmentDatePlan, fileBoxWants, gateAnswer, hasChoosableOptions, isSlotChoice, planField, questionsFor, sectionOf, valueForJob } from "../src/forms/mapForm.js";
+import { alternatesFor, datePart, approvesAgreements, authForCountry, categoryOf, consentTicks, educationDatePlan, employmentDatePlan, fileBoxWants, gateAnswer, hasChoosableOptions, isConsentGap, isSlotChoice, planField, questionsFor, sectionOf, valueForJob } from "../src/forms/mapForm.js";
 import { FieldsDump, isApplicationForm, type DumpedField } from "../src/forms/fields.js";
 import type { Job } from "../src/jobs/normalize.js";
 
@@ -101,6 +101,48 @@ describe("questionsFor", () => {
     const allowed = { ...profile, answers: [...profile.answers, { question: "Arbitration agreements, terms and acknowledgements", answer: "I agree. Tick every box needed to submit." }] };
     expect(planField(field({ kind: "checkbox", label: "I agree to the Arbitration Agreement" }), sure, allowed, j)).toMatchObject({ action: "fill" });
     expect(approvesAgreements(profile)).toBe(false);
+  });
+  it("never ticks a box that consents to recording, data sharing, marketing or SMS, even when sure and even when approved", () => {
+    const j = job(["Toronto, ON"]);
+    const sure = { type: "noul", noul: 0.99, confidence: 0.99 } as never;
+    const approved = { ...profile, answers: [...profile.answers, { question: "Agreements, terms and acknowledgements", answer: "I agree. Tick every box needed to submit." }] };
+    const held = [
+      "I consent to my interview being recorded",
+      "I agree that calls may be recorded for quality",
+      "I agree to share my data with your partners and affiliates",
+      "Please keep my information on file and add me to your talent community",
+      "I would like to receive marketing emails and job alerts",
+      "I agree to receive text messages about my application",
+      "Yes, you may contact me by SMS",
+      "I agree to the privacy policy and consent to my details being shared with third parties",
+    ];
+    for (const label of held) {
+      for (const p of [profile, approved]) expect(planField(field({ kind: "checkbox", label, required: true }), sure, p, j), label).toMatchObject({ action: "review", value: null });
+    }
+    // The question may sit in the section while the box itself only says Yes.
+    expect(planField(field({ kind: "checkbox", label: "Yes", section: "Do you consent to us recording the video interview?" }), sure, profile, j)).toMatchObject({ action: "review" });
+    for (const label of held) expect(isConsentGap(field({ kind: "checkbox", label })), label).toBe(true);
+    expect(isConsentGap(field({ kind: "checkbox", label: "I have no criminal record" }))).toBe(false);
+    // A box JEV would leave unticked stays unticked.
+    expect(planField(field({ kind: "checkbox", label: "Send me marketing emails" }), { type: "noul", noul: 0.02, confidence: 0.98 } as never, profile, j)).toMatchObject({ action: "skip", key: "unchecked" });
+  });
+  it("drops a consent tick the writer or the memory gave, and keeps the others", () => {
+    const fields = [
+      field({ selector: "#rec", kind: "checkbox", label: "Yes", section: "I consent to my interview being recorded" }),
+      field({ selector: "#true", kind: "checkbox", label: "I certify the information above is true" }),
+      field({ selector: "#sms", kind: "checkbox", label: "Text messages about my application" }),
+      field({ selector: "#why", kind: "textarea", label: "Why do you want to share your data" }),
+    ];
+    const of = (s: string) => fields.find((f) => f.selector === s);
+    const answers = [{ selector: "#rec", value: "true" }, { selector: "#true", value: "true" }, { selector: "#sms", value: "false" }, { selector: "#why", value: "true" }];
+    expect(consentTicks(answers, of)).toEqual(["#rec"]);
+  });
+  it("still ticks the acknowledgement that the application is true and that the privacy notice was read", () => {
+    const j = job(["Toronto, ON"]);
+    const sure = { type: "noul", noul: 0.99, confidence: 0.99 } as never;
+    for (const label of ["I certify that the information above is true and complete", "I have read the Candidate Privacy Policy", "I acknowledge the privacy notice", "I have no criminal record"]) {
+      expect(planField(field({ kind: "checkbox", label }), sure, profile, j), label).toMatchObject({ action: "fill", key: "checked" });
+    }
   });
   it("puts the section into the question", () => {
     const q = questionsFor([field({ id: "s", kind: "text", label: "Start Date", section: "Education" })]);

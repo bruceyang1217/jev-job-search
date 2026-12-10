@@ -8,7 +8,7 @@
 import path from "node:path";
 import { BROWSER, FORM, MEMORY, RUN } from "../config.js";
 import { isApplicationForm, type DumpedField, type FieldsDump, type FillPlan } from "../forms/fields.js";
-import { consentAnswers, gateAnswer, hasChoosableOptions, mapForm } from "../forms/mapForm.js";
+import { consentAnswers, gateAnswer, isAgentBait, hasChoosableOptions, mapForm } from "../forms/mapForm.js";
 import { decidePageState } from "../forms/pageState.js";
 import type { JevClient } from "../jev/client.js";
 import { applyUrlFor, greenhouseFallbackUrl, type Job } from "../jobs/normalize.js";
@@ -463,6 +463,8 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
     const open = new Map<string, OpenField>();
     const add = (selector: string, why: string) => {
       const f = dumped(selector);
+      // A question aimed at an AI agent is never shown to the writer. It stays empty and the form waits for the person.
+      if (f && isAgentBait(f)) return;
       if (f && !open.has(selector)) open.set(selector, { selector, kind: f.kind, label: f.label, question: f.kind === "checkbox" || f.kind === "radio" ? f.section : "", hint: f.hint || f.placeholder, required: f.required, maxLength: f.maxLength, options: f.options.map((o) => o.label), why });
     };
     for (const x of plan.drafts) add(x.selector, `needs writing (${x.intent})`);

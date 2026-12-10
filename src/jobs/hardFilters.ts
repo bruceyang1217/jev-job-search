@@ -35,7 +35,7 @@ export function inUnitedStates(locations: string[]): boolean {
 export function countryOfLocations(locations: string[]): "Canada" | "United States" | null {
   const all = locations.join(" | ");
   if (CA_PROVINCE.test(all) || /\bCAN\b/.test(all)) return "Canada";
-  if (US_STATE.test(all) || US_CITY.test(all)) return "United States";
+  if (US_STATE.test(all) || US_CITY.test(all) || US_STATE_NAME.test(all)) return "United States";
   return null;
 }
 
@@ -44,7 +44,7 @@ export function locationTier(locations: string[]): LocationTier {
   if (/vancouver|burnaby|richmond, bc|surrey, bc/i.test(all)) return "vancouver";
   if (CA_PROVINCE.test(all)) return "canada";
   if (/remote/i.test(all) && !/remote.*(us|united states|usa)\b/i.test(all)) return "remote";
-  if (US_STATE.test(all) || US_CITY.test(all)) return "us";
+  if (US_STATE.test(all) || US_CITY.test(all) || US_STATE_NAME.test(all)) return "us";
   if (/remote/i.test(all)) return "remote";
   if (all.trim() === "") return "unclear";
   return "international";

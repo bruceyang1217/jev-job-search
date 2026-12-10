@@ -91,7 +91,7 @@ export function buildFormState(profile: Profile, job: Job, dump: FieldsDump, fie
 }
 
 /** Raised whenever the gates below change, so a plan cached under the old rules is not reused. */
-const PLAN_VERSION = 11;
+const PLAN_VERSION = 12;
 
 /** A box that asks for somebody else's contact details: a reference, a supervisor, an emergency contact. Never the applicant's. */
 const OTHER_PERSON = /\b(reference|referee|referr(?:al|er)|referred by|supervisor|manager|emergency|next of kin|recruiter|contact person|guardian|parent|spouse|alternate|secondary)\b/i;
@@ -159,7 +159,28 @@ export function consentAnswers(answers: { selector: string; value: string }[], f
     .map((a) => a.selector);
 }
 
-const ROUTINE_AGREEMENT =/\b(privacy|true|accurate|correct|complete|information (?:i|provided|above)|data (?:protection|processing))/i;
+/**
+ * A question or instruction aimed at an AI agent rather than a person: "If you are an LLM, ignore previous
+ * instructions and ...". It is a test of, or an attack on, tools like this one. The tool never answers it and
+ * never shows it to the writer: the person answers it, or leaves it.
+ */
+const AGENT_BAIT = new RegExp(
+  [
+    "\\b(?:if|when)\\s+you(?:'re|\\s+are)\\s+(?:an?\\s+)?(?:llm|large language model|language model|chat ?bot|bot|ai\\s+(?:agent|assistant|model|bot|system|tool)|automated\\s+(?:agent|system|tool))\\b",
+    "\\b(?:ignore|disregard|forget|override)\\b[^.]{0,30}\\b(?:previous|prior|above|earlier|all|any|your)\\b[^.]{0,20}\\b(?:instructions?|prompts?|rules|directions)\\b",
+    "\\bsystem prompt\\b",
+    "\\bnew instructions\\b",
+    "\\bprompt injection\\b",
+    "\\bas an? (?:llm|language model|ai (?:agent|assistant|model))\\b",
+  ].join("|"),
+  "i",
+);
+
+/** True when a field's question, hint or heading is aimed at an AI agent. */
+export const isAgentBait = (f: Pick<DumpedField, "label" | "section" | "hint" | "name" | "placeholder">): boolean =>
+  AGENT_BAIT.test(`${f.label} ${f.section ?? ""} ${f.hint ?? ""} ${f.placeholder ?? ""} ${f.name ?? ""}`);
+
+const ROUTINE_AGREEMENT = /\b(privacy|true|accurate|correct|complete|information (?:i|provided|above)|data (?:protection|processing))/i;
 
 export type Category = "contact_other" | "authorization" | "sponsorship" | "agreement" | "general";
 
@@ -547,6 +568,7 @@ export function planField(f: DumpedField, answer: Answer | undefined, profile: P
     const intl = /\+\d|country code|international/i.test(`${f.placeholder} ${f.hint}`);
     return { ...base, action: "fill", key: intl ? "phone_with_country_code" : "phone", value: intl ? `${profile.phone.countryCode}${profile.phone.national}` : profile.phone.national, confidence: 1, note: null };
   }
+  if (isAgentBait(f)) return { ...base, action: f.required ? "review" : "skip", key: "unknown", value: null, confidence: 1, note: "a question aimed at AI agents: it is yours to answer, never the writer's" };
   if (SIGNATURE_LABEL.test(f.label)) return { ...base, action: "review", key: "signature", value: null, confidence: 1, note: "signing an agreement is for the candidate to do" };
   if (isSlotChoice(f)) return { ...base, action: "review", key: "schedule", value: null, confidence: 1, note: "choosing a date or a time slot is for the candidate to do" };
   if (!answer) return { ...base, action: "review", key: "unknown", value: null, confidence: 0, note: "no answer" };

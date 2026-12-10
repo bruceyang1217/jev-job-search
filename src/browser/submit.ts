@@ -26,6 +26,8 @@ export type SubmitResult = {
   /** The form is still on the page with its Submit control: the click did not send it. */
   formStillOpen: boolean;
   excerpt: string;
+  /** The words the page showed after the click, in full, for the run report. */
+  pageText: string;
 };
 
 /**
@@ -136,7 +138,7 @@ export async function submitJob(jev: JevClient, jobId: string, opts: { force?: b
     const notSent = state.state !== "submitted";
     const text = withoutBadges(after);
     const stillThere = notSent && (await page.awj<Point>("point", pick.selector).then((p) => p.ok).catch(() => false));
-    return { state: state.state, confidence: state.confidence, url: await page.evaluate<string>("location.href"), errors, needsCode: notSent && SECURITY_CODE.test(text), humanCheck: notSent && !SECURITY_CODE.test(text) && HUMAN_CHECK.test(text), refused: notSent && ALREADY_APPLIED.test(text), formStillOpen: stillThere, excerpt: after.replace(/\s+/g, " ").slice(-400) };
+    return { state: state.state, confidence: state.confidence, url: await page.evaluate<string>("location.href"), errors, needsCode: notSent && SECURITY_CODE.test(text), humanCheck: notSent && !SECURITY_CODE.test(text) && HUMAN_CHECK.test(text), refused: notSent && ALREADY_APPLIED.test(text), formStillOpen: stillThere, excerpt: after.replace(/\s+/g, " ").slice(-400), pageText: after };
   } finally {
     page.close();
   }

@@ -8,6 +8,7 @@ import { writeAtomic } from "../util/store.js";
 import { showsPicked, showsValue } from "../util/dates.js";
 import path from "node:path";
 import { FORM, PATHS } from "../config.js";
+import { safeUrl, scrub } from "../util/redact.js";
 import type { FieldsDump, FillPlan } from "../forms/fields.js";
 import type { Resolution } from "../answers/memory.js";
 import type { ControlState } from "./session.js";
@@ -57,7 +58,26 @@ export type FillReport = {
   sent?: boolean;
   seconds: number;
   jevCostUsd: number;
+  /** What the page showed after Submit was clicked, kept so a confirmation can be checked later. */
+  submission?: Submission;
 };
+
+/** The page after the Submit click: its words, the verdict, and when. */
+export type Submission = { at: string; state: string; confidence: number; url: string; pageText: string };
+
+/** The most of a post-submit page that is kept. A confirmation is a few lines, and the page may be long. */
+export const SUBMISSION_TEXT_CHARS = 4000;
+
+/** The evidence for a submission: the page text with spaces collapsed, scrubbed, and cut to SUBMISSION_TEXT_CHARS. */
+export function submissionOf(r: { state: string; confidence: number; url: string; pageText: string }, at = new Date()): Submission {
+  return { at: at.toISOString(), state: r.state, confidence: r.confidence, url: safeUrl(r.url), pageText: scrub(r.pageText.replace(/\s+/g, " ").trim()).slice(0, SUBMISSION_TEXT_CHARS) };
+}
+
+/** Adds what the page showed after Submit to the job's run report. A job with no report has nothing to add it to. */
+export function recordSubmission(jobId: string, r: { state: string; confidence: number; url: string; pageText: string }): void {
+  if (!existsSync(reportFile(jobId))) return;
+  saveReport({ ...loadReport(jobId), submission: submissionOf(r) });
+}
 
 const reportFile = (jobId: string) => path.join(PATHS.runs, `${jobId}.report.json`);
 const planFile = (jobId: string) => path.join(PATHS.runs, `${jobId}.plan.json`);

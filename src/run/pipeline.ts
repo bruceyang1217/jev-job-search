@@ -10,7 +10,7 @@ import { accountGate, adapterFor, capabilityFor } from "../accounts/capability.j
 import { signedInNow } from "../accounts/gate.js";
 import { ensureBrowser, sleep } from "../browser/cdp.js";
 import { fillJob, nextPage, resolveJob, shouldAdvance } from "../browser/formRunner.js";
-import { blockedReport, loadReport, saveReport, type FillReport } from "../browser/report.js";
+import { blockedReport, loadReport, recordSubmission, saveReport, type FillReport } from "../browser/report.js";
 import { closeJobTab, hasOpenTab, loadSession, mutateSession, pageFor } from "../browser/session.js";
 import { checkJob, submitJob, watchForConfirmation } from "../browser/submit.js";
 import { assist, notify, waitingWords } from "./assist.js";
@@ -361,6 +361,11 @@ function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepO
             keepTab(id, "submission_unknown");
           },
         });
+        try {
+          recordSubmission(id, r);
+        } catch {
+          /* the evidence is a record, never a reason to stop */
+        }
         console.log(`${id}  ${r.needsCode ? "needs your code" : r.humanCheck ? "needs you to pass a robot check" : r.state} (${r.confidence.toFixed(2)})  ${r.url}`);
         if (r.state === "submitted") {
           recordApplied(id);

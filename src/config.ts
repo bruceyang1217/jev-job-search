@@ -329,6 +329,9 @@ export const BROWSER = {
   },
   /** Local DevTools port of the runner's own Chrome window. */
   port: 9333,
+  /** The language the runner's pages are asked for, whatever the computer's own language is: forms and confirmations then read the same everywhere. */
+  language: "en-US",
+  acceptLanguage: "en-US,en;q=0.9",
   /** Its profile lives with the other run data, so it is git-ignored and keeps cookies between runs. */
   profileDir: path.join(ROOT, "data", "runs", "chrome-profile"),
   /** Longest wait for a page to load and its form controls to stop changing. */

@@ -23,26 +23,33 @@ export async function listTargets(): Promise<Target[] | null> {
   }
 }
 
+/** The arguments the runner's Chrome is started with. The language flags make a window that is opened now ask for English pages. */
+export function browserArgs(): string[] {
+  return [
+    `--remote-debugging-port=${BROWSER.port}`,
+    // The window can be driven only from this machine.
+    "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${BROWSER.profileDir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    `--lang=${BROWSER.language}`,
+    `--accept-lang=${BROWSER.acceptLanguage.split(";")[0]}`,
+    // A window behind another one would otherwise run its timers once a second.
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--window-size=1280,1000",
+    "about:blank",
+  ];
+}
+
 /** Starts the runner's Chrome if it is not already listening. The window stays open after the CLI exits. */
 export async function ensureBrowser(): Promise<void> {
   if (await listTargets()) return;
   mkdirSync(BROWSER.profileDir, { recursive: true });
   const child = spawn(
     BROWSER.chromePath,
-    [
-      `--remote-debugging-port=${BROWSER.port}`,
-      // The window can be driven only from this machine.
-      "--remote-debugging-address=127.0.0.1",
-      `--user-data-dir=${BROWSER.profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      // A window behind another one would otherwise run its timers once a second.
-      "--disable-background-timer-throttling",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      "--window-size=1280,1000",
-      "about:blank",
-    ],
+    browserArgs(),
     { detached: true, stdio: "ignore", env: childEnv() },
   );
   child.unref();
@@ -160,6 +167,9 @@ export class Page {
     await page.send("Runtime.enable");
     await page.send("DOM.enable");
     await page.send("Network.enable");
+    // Pages are asked for English in every tab, including one opened in a window that was started before the flags existed.
+    await page.send("Network.setExtraHTTPHeaders", { headers: { "Accept-Language": BROWSER.acceptLanguage } });
+    await page.send("Emulation.setLocaleOverride", { locale: BROWSER.language }).catch(() => undefined);
     // Lets a tab that is not the frontmost one keep focus semantics, so dropdowns open.
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return page;

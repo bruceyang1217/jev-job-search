@@ -14,6 +14,12 @@ import type { Profile } from "../profile/schema.js";
 
 export type AnswerCheck = { holds: boolean; why: string[] };
 
+/** An answer that talks about the profile or the facts instead of answering is the writer's notes leaking into the form. */
+const META = /\b(?:my|the) (?:profile|facts|resume data)\b|\bi (?:cannot|can't|do not have|don't have) (?:quote|say|give|claim)\b|\bnot (?:in|part of) (?:my|the) (?:profile|facts)\b|\bas an ai\b/i;
+
+/** The sentences of an answer that say something, one by one. */
+export const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x.split(/\s+/).length >= CLAIMS.minSentenceWords);
+
 /** True for an answer that is prose about the candidate, not a short value such as a notice period or a date. */
 export const isWrittenAnswer = (kind: string, value: string): boolean => (kind === "textarea" || kind === "text") && value.trim().length >= CLAIMS.minChars;
 
@@ -38,21 +44,25 @@ export async function checkWrittenAnswer(
     ...textClaims(answer, profile, posting).map((c) => `"${c}" is not in the profile`),
     ...textTools(answer, profile).map((t) => `the tool "${t}" is not in the profile`),
   ];
+  if (META.test(answer)) why.push("it talks about the profile instead of answering");
   if (why.length) return { holds: true, why };
   if (!jev) return { holds: false, why: [] };
+  const sentences = sentencesOf(answer);
+  if (!sentences.length) return { holds: false, why: [] };
   try {
-    const answers = await jev.decide(
-      { question: question.slice(0, 600), answer, job: { company: job.company, title: job.title }, candidate_facts: factsOf(profile) },
-      {
-        unsupported: noul("Does the answer state anything about the candidate's own past work, results or reasons that the candidate_facts do not contain?", {
-          true: "It states a number or result, a tool, a detail of a project or job, why the candidate built or did something, how success was measured, how much or how often something was used, or what was hard, and the facts do not say so",
-          false: "Everything it says about the candidate's own work, results and reasons is in the facts. Interest in the employer or the role, and what the candidate would do, taken from the posting, are fine",
+    // Every sentence is its own question: a whole answer that is mostly true hides the one made-up detail.
+    const questions = Object.fromEntries(
+      sentences.map((x, i) => [
+        `s${i}`,
+        noul(`Is this sentence unsupported by the candidate_facts? Sentence: "${x.slice(0, 400)}"`, {
+          true: "It says something about the candidate's own work that the facts do not contain: a tool, technology or method used in a particular project, where something runs or is published, a result or number, why something was built or done, who uses it or how often, how success was measured, what was hard, or whether something had a spec or help",
+          false: "The facts say it, or it only restates what the question asks, or it is interest in the employer or role or a plan taken from the posting, or it is a connector that claims nothing",
         }),
-      },
-      `claims:${job.company}`,
+      ]),
     );
-    const p = (answers.unsupported as NoulAnswer | undefined)?.noul ?? 1;
-    return p > CLAIMS.holdAbove ? { holds: true, why: ["it says something about your own work, results or reasons that your profile does not"] } : { holds: false, why: [] };
+    const answers = await jev.decide({ question: question.slice(0, 600), job: { company: job.company, title: job.title }, candidate_facts: factsOf(profile) }, questions, `claims:${job.company}`);
+    const bad = sentences.filter((_, i) => ((answers[`s${i}`] as NoulAnswer | undefined)?.noul ?? 1) > CLAIMS.holdAbove);
+    return bad.length ? { holds: true, why: bad.slice(0, 3).map((x) => `"${x.slice(0, 70)}" is not in the profile`) } : { holds: false, why: [] };
   } catch (err) {
     return { holds: true, why: [`it could not be checked (${err instanceof Error ? err.message.slice(0, 80) : "error"})`] };
   }

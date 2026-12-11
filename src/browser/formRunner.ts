@@ -131,7 +131,7 @@ function notePicks(plan: FillPlan, fills: Fill[]): void {
   }
 }
 
-/** The selectors of reviews, held for the person, that the page now shows a value for: the person's own answers. */
+/** The selectors of reviews and drafts that the page now shows a value for: the person's own answers, or ones already written. They are not asked again. */
 export function settledByPerson(reviews: { selector: string }[], fields: { selector: string }[], shown: string[]): string[] {
   return reviews.filter((x) => !!shown[fields.findIndex((f) => f.selector === x.selector)]?.trim()).map((x) => x.selector);
 }
@@ -485,7 +485,7 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
     const before = await shownValues(page, plan.fields.map((f) => f.selector));
     const statesBefore = await controlStates(page, plan.fields.map((f) => f.selector));
     // A field the tool held for the person and the page now shows a value for was settled by the person: the writer is not asked, and cannot overwrite it.
-    for (const s of settledByPerson(plan.reviews, plan.fields, before)) open.delete(s);
+    for (const s of settledByPerson([...plan.reviews, ...plan.drafts], plan.fields, before)) open.delete(s);
     for (const f of emptyRequiredFields(d, plan, before, statesBefore)) add(f.selector, "required and still empty");
     // An option is shown with its question, so Claude can see which choice a group already holds.
     const withQuestion = (selector: string, label: string) => {

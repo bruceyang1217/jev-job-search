@@ -687,6 +687,8 @@ export const CLAIMS = {
   minChars: 60,
   /** JEV's chance that an answer says something the profile does not, above which the answer is held for the person. */
   holdAbove: 0.5,
+  /** A sentence of fewer words than this claims nothing worth a question. */
+  minSentenceWords: 4,
 } as const;
 
 /** The answer memory: what the writer already answered, reused instead of asked again. */

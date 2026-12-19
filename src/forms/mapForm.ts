@@ -15,7 +15,7 @@ import type { JevClient } from "../jev/client.js";
 import { choice, noul } from "../jev/questions.js";
 import type { Answer, ChoiceAnswer, NoulAnswer, Questions } from "../jev/types.js";
 import { ALL_KEYS, isProfileKey, isSpecialKey, profileFacts, valueFor, type FieldKey } from "../profile/fieldKeys.js";
-import { monthName, sponsorshipLater, type Profile } from "../profile/schema.js";
+import { authorizationHeld, monthName, sponsorshipLater, type Profile } from "../profile/schema.js";
 import { BANK_INTENTS } from "../answers/bank.js";
 import { countryOfLocations, locationTier } from "../jobs/hardFilters.js";
 import type { Job } from "../jobs/normalize.js";
@@ -237,6 +237,7 @@ export function truthFor(category: Category, label: string, profile: Profile, jo
   const auth = authForCountry(profile, country);
   // A permit tied to one employer is not permission to work for any employer.
   if (category === "authorization" && profile.workAuthorization.employerSpecific && ANY_EMPLOYER.test(label) && sponsorshipLater(profile).some((c) => country.toLowerCase().includes(c.toLowerCase()))) return "No";
+  if (category === "authorization" && authorizationHeld(profile, country)) return null;
   return category === "authorization" ? auth.authorized : category === "sponsorship" ? auth.requires_sponsorship : null;
 }
 
@@ -254,7 +255,10 @@ export function gateAnswer(f: Pick<DumpedField, "label" | "section" | "hint" | "
   const category = categoryOf(f);
   if (category !== "authorization" && category !== "sponsorship") return null;
   const truth = truthFor(category, f.label, profile, job);
-  if (truth === null) return "the question does not name a country and the posting's is not clear, so the answer is yours";
+  if (truth === null) {
+    const country = countryOf(f.label, job, profile);
+    return country && authorizationHeld(profile, country) ? `whether you are authorized to work in ${country} is held for you until you settle it in your profile, so the answer is yours` : "the question does not name a country and the posting's is not clear, so the answer is yours";
+  }
   const said = polarity(value);
   if (said !== null && said !== truth) return `the answer "${value.slice(0, 30)}" does not match the profile, which says ${truth} for ${countryOf(f.label, job, profile)}`;
   return null;
@@ -717,6 +721,7 @@ export function valueForJob(profile: Profile, job: Job, key: FieldKey, label = "
     // else the posting's. When none of these says, the answer is the person's.
     const country = countryOf(label, job, profile);
     if (!country) return null;
+    if (key === "authorized_to_work" && authorizationHeld(profile, country)) return null;
     const auth = authForCountry(profile, country);
     return key === "authorized_to_work" ? auth.authorized : auth.requires_sponsorship;
   }

@@ -122,6 +122,12 @@ export const ProfileSchema = z.object({
      * while one whether they are authorized to work there is still Yes.
      */
     employerSpecific: z.boolean().optional(),
+    /**
+     * Countries where the question whether they are authorized to work is left for the person to answer,
+     * because their status there is not settled. The form is set aside with that question open. The
+     * question whether they will need sponsorship is still answered.
+     */
+    holdAuthorizationIn: z.array(z.string()).optional(),
     /** Whether sponsorship would be needed in any country not listed above. */
     requiresSponsorshipElsewhere: z.boolean(),
     /** One sentence, used verbatim when a form asks to explain status. */
@@ -213,6 +219,11 @@ export function loadProfile(file = PATHS.profile): Profile {
 /** Countries where the candidate may work now but will need sponsorship later. Empty when the profile lists none. */
 export function sponsorshipLater(profile: Pick<Profile, "workAuthorization">): string[] {
   return profile.workAuthorization.authorizedWithSponsorshipLater ?? [];
+}
+
+/** True when the question whether they are authorized to work in this country is held for the person. */
+export function authorizationHeld(profile: Pick<Profile, "workAuthorization">, country: string): boolean {
+  return (profile.workAuthorization.holdAuthorizationIn ?? []).some((c) => country.toLowerCase().includes(c.toLowerCase()));
 }
 
 /**

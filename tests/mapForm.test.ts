@@ -502,6 +502,21 @@ describe("authorization that belongs to one employer", () => {
   it("leaves the any-employer question as it was when the profile says nothing about it", () => {
     expect(gateAnswer(anyEmployer, "Yes", noCpt, us)).toBeNull();
   });
+  it("holds the question whether they are authorized, in a country the profile lists as held, and still answers sponsorship and any-employer", () => {
+    const held = { ...cpt, workAuthorization: { ...cpt.workAuthorization, holdAuthorizationIn: ["United States"] } };
+    const sponsor = field({ kind: "select", label: "Will you now or in the future require sponsorship for employment visa status?", required: true });
+    expect(valueForJob(held, us, "authorized_to_work", "Are you legally authorized to work in the United States?")).toBeNull();
+    expect(valueForJob(held, us, "requires_sponsorship", "Will you require sponsorship in the United States?")).toBe("Yes");
+    expect(gateAnswer(generic, "Yes", held, us)).toMatch(/held for you/);
+    expect(gateAnswer(generic, "No", held, us)).toMatch(/held for you/);
+    expect(gateAnswer(anyEmployer, "No", held, us)).toBeNull();
+    expect(gateAnswer(anyEmployer, "Yes", held, us)).toMatch(/does not match the profile/);
+    expect(gateAnswer(sponsor, "Yes", held, us)).toBeNull();
+    // Another country is not held.
+    expect(valueForJob(held, job(["Toronto, ON"]), "authorized_to_work", "Are you authorized to work in Canada?")).toBe("Yes");
+    // Without the list, nothing changes.
+    expect(gateAnswer(generic, "Yes", cpt, us)).toBeNull();
+  });
   it("does not change the answer for a country where the permit is not the employer's", () => {
     const ca = field({ kind: "select", label: "Are you authorized to work in Canada for any employer?" });
     expect(gateAnswer(ca, "Yes", cpt, job(["Toronto, ON"]))).toBeNull();

@@ -251,6 +251,11 @@ export const RECENCY_FLOOR = 0.7;
 export const FORM = {
   /** JEV confidence at or above which a mapping is applied without note. */
   autoConfidence: 0.9,
+  /**
+   * In AUTO mode, a fill action whose confidence is below this threshold holds the form for the
+   * person: the answer is plausible but not certain enough to send without a human check.
+   */
+  autoHoldConfidence: 0.85,
   /** Below this, Claude decides the field by hand. */
   reviewConfidence: 0.5,
   /**
@@ -615,7 +620,7 @@ export const STORE = {
  */
 export const AUTOMATION = {
   defaultMode: "REVIEW",
-  autoEnabled: false,
+  autoEnabled: true,
   /** Boards that are never filled by the tool: their own apply flows (Easy Apply, Indeed Apply) need an authorized integration, and the tool has none. */
   neverAutomateHosts: ["linkedin.com", "indeed.com"],
   neverAutomateAts: ["linkedin", "indeed"],

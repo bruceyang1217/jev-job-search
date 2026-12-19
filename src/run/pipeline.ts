@@ -10,7 +10,7 @@ import { accountGate, adapterFor, capabilityFor } from "../accounts/capability.j
 import { signedInNow } from "../accounts/gate.js";
 import { ensureBrowser, sleep } from "../browser/cdp.js";
 import { fillJob, nextPage, resolveJob, shouldAdvance } from "../browser/formRunner.js";
-import { blockedReport, loadReport, recordSubmission, saveReport, type FillReport } from "../browser/report.js";
+import { blockedReport, loadPlan, loadReport, recordSubmission, saveReport, type FillReport } from "../browser/report.js";
 import { closeJobTab, hasOpenTab, loadSession, mutateSession, pageFor } from "../browser/session.js";
 import { checkJob, submitJob, watchForConfirmation } from "../browser/submit.js";
 import { assist, notify, waitingWords } from "./assist.js";
@@ -30,8 +30,8 @@ import { outcomeOf } from "./outcome.js";
 import { documentPolicy, tailorJob } from "../documents/tailor.js";
 import { REVIEW_REQUIRED } from "../documents/guard.js";
 import { decisionFor } from "../documents/versions.js";
-import { loadPlan } from "../browser/report.js";
-import { currentMode, submitGate } from "./mode.js";
+import { autoHold, CONFIRMATION_TEXT, currentMode, submitGate } from "./mode.js";
+import type { FieldsDump, FillPlan } from "../forms/fields.js";
 import { printFill } from "./print.js";
 
 export type RunOptions = { submit: boolean; dry: boolean; fresh: boolean; quiet: boolean; fillOnly?: boolean; /** The person named these jobs and is there: a sign-in only they can do is waited for. */ waitAtSignIn?: boolean };
@@ -332,11 +332,15 @@ function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepO
       };
       // The mode decides whether this form may be sent at all, and the resume attached must be the job's own.
       // This holds with --force too: force passes a form that is not marked ready, never a resume the person has not approved.
-      let plan: Parameters<typeof submitGate>[1] = null;
+      let plan: FillPlan | null = null;
+      let dump: FieldsDump | null = null;
       try {
-        plan = loadPlan(id).plan;
+        const loaded = loadPlan(id);
+        plan = loaded.plan;
+        dump = loaded.dump;
       } catch {
         plan = null;
+        dump = null;
       }
       const gate = submitGate(id, plan, { mode: currentMode(), master: profileResume() });
       if (!gate.ok) {
@@ -347,6 +351,26 @@ function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepO
           /* a job that is not in the queue has nothing to record */
         }
         return false;
+      }
+      // In AUTO mode, four conditions hold the form before Submit is clicked.
+      // Hold 5 (URL-only confirmation) is checked below, after the click.
+      if (currentMode() === "AUTO" && plan && dump) {
+        let report = null;
+        try {
+          report = loadReport(id);
+        } catch {
+          report = null;
+        }
+        const holdReason = autoHold(plan, dump, report);
+        if (holdReason) {
+          console.log(`${id}  held in AUTO: ${holdReason}`);
+          try {
+            record(id, "needs_review", holdReason);
+          } catch {
+            /* a job that is not in the queue has nothing to record */
+          }
+          return false;
+        }
       }
       try {
         const r = await submitJob(jev, id, {
@@ -368,6 +392,14 @@ function submitAndRecordOnSite(jev: JevClient, id: string, force: boolean, keepO
         }
         console.log(`${id}  ${r.needsCode ? "needs your code" : r.humanCheck ? "needs you to pass a robot check" : r.state} (${r.confidence.toFixed(2)})  ${r.url}`);
         if (r.state === "submitted") {
+          // Hold 5: in AUTO mode, the page must show recognisable confirmation text. A submission
+          // confirmed only by the URL changing is not certain enough to record as applied. The job
+          // stays submission_unknown (set before the click) so it can never be sent again, and the
+          // tab stays open for the person to check with `npx jev reconcile`.
+          if (currentMode() === "AUTO" && !CONFIRMATION_TEXT.test(r.pageText) && !CONFIRMATION_TEXT.test(r.excerpt)) {
+            console.log(`${id}  held in AUTO: confirmed by URL only, no thank-you text. The tab stays open. To settle it: npx jev reconcile ${id}`);
+            return false;
+          }
           recordApplied(id);
           await close();
           return true;

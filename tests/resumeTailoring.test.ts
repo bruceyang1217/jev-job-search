@@ -360,7 +360,7 @@ describe("automation modes (9)", () => {
     delete process.env.JEV_MODE;
     expect(resolveMode(undefined, false)).toBe("REVIEW");
     expect(resolveMode("REVIEW", true)).toBe("DRY_RUN");
-    expect(() => resolveMode("AUTO", false)).toThrow(/AUTO mode is off/);
+    expect(() => resolveMode("AUTO", false, false)).toThrow(/AUTO mode is off/);
     expect(resolveMode("auto", false, true)).toBe("AUTO");
     process.env.JEV_MODE = "dry_run";
     expect(resolveMode(undefined, false)).toBe("DRY_RUN");

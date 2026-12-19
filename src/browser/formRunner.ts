@@ -22,7 +22,7 @@ import { candidateOptions, closestOptions, readDropdownOptions } from "./dropdow
 import { applyFills, clearBox, TYPED_KINDS, uploadFile, type FillGuide } from "./fill.js";
 import { isProfileKey } from "../profile/fieldKeys.js";
 import { learn, notesFor, signatureOf, type Method } from "../knowledge/sites.js";
-import { blockedReport, comparePages, fieldsBlamed, notOnScreen, showsAnother, showsPlanned, emptyRequired, emptyRequiredFields, isClean, isReady, loadPlan, loadReport, pickNext, savePlan, saveReport, SIGN_IN_REASON, splitFailures, type Failure, type FieldReport, type Fill, type FillReport } from "./report.js";
+import { blockedReport, comparePages, fieldsBlamed, notOnScreen, showsAnother, showsPlanned, emptyRequired, emptyRequiredFields, isClean, isReady, loadPlan, loadReport, pickNext, savePlan, saveReport, SIGN_IN_REASON, splitFailures, type Failure, type FieldReport, type Fill, type FillReport, type HeldAnswer } from "./report.js";
 import { signInFor } from "../accounts/gate.js";
 import { controlStates, dump, goto, inFront, inTurn, install, loadSession, mutateSession, pageFor, settle, shownValues, trace, type Point } from "./session.js";
 
@@ -554,12 +554,14 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
     }
     // A written answer is checked against the profile like a resume: a number, tool, project detail, result or reason the profile lacks holds it for the person.
     const written = resolution.answers.filter((a) => isWrittenAnswer(dumped(a.selector)?.kind ?? "", a.value));
+    let heldAnswers: HeldAnswer[] = [];
     if (written.length) {
       const job = entry?.job ?? { company: r.company, title: r.title };
       const checks = await Promise.all(written.map(async (a) => ({ selector: a.selector, ...(await checkWrittenAnswer(opts.jev, profile, job, withQuestion(a.selector, dumped(a.selector)?.label ?? ""), a.value)) })));
       const held = checks.filter((c) => c.holds);
       if (held.length) {
         const dropped = new Set(held.map((c) => c.selector));
+        heldAnswers = held.map((c) => ({ selector: c.selector, label: withQuestion(c.selector, dumped(c.selector)?.label ?? c.selector), answer: written.find((a) => a.selector === c.selector)?.value ?? "", why: c.why }));
         const why = held.map((c) => `${(dumped(c.selector)?.label ?? c.selector).slice(0, 50)}: ${c.why.slice(0, 3).join("; ")}`);
         resolution = { ...resolution, verdict: "needs_review", reason: [resolution.reason, `a written answer says something your profile does not, so it is yours to write: ${why.join(" | ")}`].filter(Boolean).join(" "), answers: resolution.answers.filter((a) => !dropped.has(a.selector)) };
       }
@@ -615,6 +617,7 @@ export async function resolveJob(profile: Profile, entry: QueueEntry | null, job
       leftBlank: leftBlank.map((f) => ({ ...f, label: labelOf(f.selector) })),
       missingRequired: emptyRequired(d, plan, fields.map((f) => f.shown), states),
       resolution,
+      held: heldAnswers,
       recalled: recalled.size,
       writerCalled: !sameForm && openFields.some((f) => !recalled.has(f.selector)),
     };

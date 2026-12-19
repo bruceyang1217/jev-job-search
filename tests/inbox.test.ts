@@ -232,6 +232,22 @@ describe("answering a form's open question in the dashboard", () => {
     expect(loadQueue(files.queue).entries[0]?.status).toBe("needs_review");
   });
 
+  it("offers a held written answer to be read and fixed, and lets it be saved against the question it was held for", () => {
+    copyFileSync(path.join(__dirname, "..", "data", "profile.example.json"), files.profile);
+    const [id = ""] = seed([job("Acme", "Backend Intern", { status: "needs_review", statusReason: "a written answer says something your profile does not" })]);
+    const label = "Why Acme?";
+    const report = (() => ({ reviews: [], drafts: [{ id: "f1", selector: "#why", label, hint: "", maxLength: 500, intent: "motivation" }], held: [{ selector: "#why", label, answer: "I built an Express-backed service.", why: ["\"Express-backed\" is not in the profile"] }] })) as never;
+    const q = buildNeeds(loadQueue(files.queue).entries, { report, inboxFile: files.inbox }).questions[0]?.items;
+    expect(q).toHaveLength(1);
+    expect(q?.[0]).toMatchObject({ kind: "ask", draft: "I built an Express-backed service.", draftWhy: ["\"Express-backed\" is not in the profile"] });
+    // A held answer on an optional box is not in the report's drafts, and is still a question the job has open.
+    const heldOnly = (() => ({ reviews: [], drafts: [], held: [{ selector: "#why", label, answer: "x", why: ["a"] }] })) as never;
+    expect(buildNeeds(loadQueue(files.queue).entries, { report: heldOnly, inboxFile: files.inbox }).questions[0]?.items).toHaveLength(1);
+    const saved = saveAnswers(id, [{ question: label, answer: "I built a REST API with Express at BBPM.", remember: false }], { ...files, report: heldOnly });
+    expect(saved.company).toBe("Acme");
+    expect(loadQueue(files.queue).entries[0]).toMatchObject({ status: "queued", answers: [{ question: label, answer: "I built a REST API with Express at BBPM." }] });
+  });
+
   it("lists the questions of a job that was set aside, from its last report", () => {
     const e = job("Acme", "Backend Intern", { status: "needs_review", statusReason: "empty: Which team?" });
     const waiting = job("Globex", "Intern", { status: "awaiting_user_action", waitingFor: "human_code", statusReason: "the board emailed you a code" });

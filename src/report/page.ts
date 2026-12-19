@@ -101,7 +101,7 @@ ${embedded}
       const ask = j.items.filter((x) => x.kind === "ask");
       out.push('<div class="item" data-job="' + esc(j.id) + '"><h4>' + esc(j.company) + " needs " + (j.items.length === 1 ? "one answer" : j.items.length + " answers") + '</h4><p class="note"><a href="' + esc(j.link) + '" target="_blank" rel="noopener">' + esc(j.title) + "</a></p>" +
         j.items.map((x, n) => '<p class="q">' + esc(x.question) + "</p>" + (x.kind !== "ask" ? '<p class="note warn">' + esc(x.note) + "</p>" :
-          (x.options.length ? '<select data-q="' + n + '"><option value="">Choose</option>' + x.options.map((o) => "<option>" + esc(o) + "</option>").join("") + "</select>" : '<textarea data-q="' + n + '" placeholder="Your answer, in your own words"></textarea>') +
+          (x.options.length ? '<select data-q="' + n + '"><option value="">Choose</option>' + x.options.map((o) => "<option>" + esc(o) + "</option>").join("") + "</select>" : (x.draft ? '<p class="note warn">Claude wrote this, and it was held back because: ' + esc((x.draftWhy || []).join("; ")) + ". Fix it so it says only what is true, then save.</p>" : "") + '<textarea data-q="' + n + '" placeholder="Your answer, in your own words">' + esc(x.draft || "") + "</textarea>") +
           '<p class="note"><label><input type="checkbox" data-keep="' + n + '"> Remember for future applications</label></p>')).join("") +
         (ask.length ? '<button class="btn" data-answer="' + esc(j.id) + '">Save for next run</button><span class="saved" id="saved-' + esc(j.id) + '"></span><p class="note">Nothing is sent now. The job goes back in the queue, and your next /apply or daily run fills it with this answer.</p>' : "") + "</div>");
     }

@@ -18,6 +18,7 @@ import type { WaitingFor } from "../jobs/queue.js";
 export type Fill = { selector: string; kind: string; value: string; picked?: string | undefined; /** Other wordings of the same value, tried in order on a list that does not have the first. */ alternates?: string[] | undefined };
 export type FieldReport = { label: string; required: boolean; action: string; shown: string; note: string | null };
 export type TakeHome = { text: string; url: string };
+export type HeldAnswer = { selector: string; label: string; answer: string; why: string[] };
 export type FillReport = {
   jobId: string;
   /** A take-home assignment the form mentions, with its link. */
@@ -41,6 +42,8 @@ export type FillReport = {
   ready: boolean;
   /** What Claude decided about the fields JEV left open, once resolve has run. */
   resolution?: Resolution;
+  /** Written answers the claim check held back, kept so the person can read, fix and save them. They are never put in the form. */
+  held?: HeldAnswer[];
   /** How many of those answers came from the answer memory, and whether Claude had to be asked at all. */
   recalled?: number;
   writerCalled?: boolean;

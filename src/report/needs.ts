@@ -17,7 +17,7 @@ import { mailSearchUrl, waitingWords } from "../run/assist.js";
 import { withStore, writeAtomic } from "../util/store.js";
 
 /** ask: the person can answer it here. profile: it comes from the profile and is changed there. sign: it is theirs to do by hand, on the form. */
-export type Question = { question: string; kind: "ask" | "profile" | "sign"; options: string[]; canRemember: boolean; note: string };
+export type Question = { question: string; kind: "ask" | "profile" | "sign"; options: string[]; canRemember: boolean; note: string; /** A written answer the claim check held back, offered to be read and fixed. */ draft?: string; /** What in the draft the profile does not say. */ draftWhy?: string[] };
 
 export type Needs = {
   waiting: { id: string; company: string; title: string; todo: string; reason: string; mail: string | null; open: boolean }[];
@@ -61,6 +61,11 @@ export function buildNeeds(entries: QueueEntry[], o: { report?: typeof loadRepor
       try {
         const r = report(e.job.id);
         const seen = new Set<string>();
+        for (const h of r.held ?? []) {
+          if (seen.has(h.label)) continue;
+          seen.add(h.label);
+          items.push({ ...questionFor(h.label, "textarea", [], ""), draft: h.answer, draftWhy: h.why });
+        }
         for (const v of r.reviews) {
           if (seen.has(v.label)) continue;
           seen.add(v.label);
@@ -93,7 +98,7 @@ export class Stale extends Error {}
 function openQuestions(id: string, report: typeof loadReport): Set<string> {
   try {
     const r = report(id);
-    return new Set([...r.reviews.map((v) => v.label), ...r.drafts.map((d) => d.label)]);
+    return new Set([...r.reviews.map((v) => v.label), ...r.drafts.map((d) => d.label), ...(r.held ?? []).map((h) => h.label)]);
   } catch {
     return new Set();
   }

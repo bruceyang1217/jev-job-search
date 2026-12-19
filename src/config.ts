@@ -499,6 +499,8 @@ export const DAILY = {
   openPerEmployer: 2,
   /** The pause between two submissions to one board: a random time between these two. */
   gapMs: [3 * 60_000, 6 * 60_000],
+  /** How sure JEV must be that a posting needs a different graduation date, or a return to school, for the daily run to leave it out. */
+  termMismatchNoul: 0.6,
   /** Boards that asked for a human check in one run before the whole run stops. */
   challengesStopRun: 2,
   /** Jobs one run opens at most, whatever became of them. */
@@ -694,10 +696,10 @@ export const CLAIMS = {
   holdAbove: 0.5,
   /** A sentence of fewer words than this claims nothing worth a question. */
   minSentenceWords: 4,
-} as const;
-
   /** The most of the posting JEV is shown, to tell what the employer does from what the candidate did. */
   postingChars: 6000,
+} as const;
+
 /** The answer memory: what the writer already answered, reused instead of asked again. */
 export const MEMORY = {
   enabled: true,

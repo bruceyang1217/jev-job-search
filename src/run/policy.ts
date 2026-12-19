@@ -48,5 +48,8 @@ export function policyRefuses(e: QueueEntry, p: Policy): string | null {
   if (p.where.length && !(tier && (p.where as string[]).includes(tier))) return `it is not in ${p.where.join(", ")}`;
   const level = (e.fit?.answers.level as { choice?: string } | undefined)?.choice;
   if (p.levels.length && !(level && (p.levels as string[]).includes(level))) return `it is not ${p.levels.join(" or ")}`;
+  const noul = (k: string) => (e.fit?.answers[k] as { noul?: number } | undefined)?.noul ?? 0;
+  if (noul("graduation_excluded") > DAILY.termMismatchNoul) return "it asks for a graduation date that is not yours";
+  if (noul("returning_student_required") > DAILY.termMismatchNoul) return "it needs you to return to school afterwards";
   return null;
 }

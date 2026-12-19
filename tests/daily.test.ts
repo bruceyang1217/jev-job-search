@@ -92,6 +92,14 @@ describe("the standing policy", () => {
     expect(policyRefuses(job({ level: "new_grad" }), p)).toMatch(/not internship/);
     expect(policyRefuses(job({ score: 0.4 }), p)).toMatch(/under 0.5/);
     expect(policyRefuses(job({ ats: "workday" }), p)).toMatch(/not one of your boards/);
+    const withNoul = (k: string, noul: number) => {
+      const e = job({ tier: "us", level: "internship" });
+      (e.fit!.answers as Record<string, unknown>)[k] = { type: "noul", noul };
+      return e;
+    };
+    expect(policyRefuses(withNoul("graduation_excluded", 0.9), policy())).toMatch(/graduation date/);
+    expect(policyRefuses(withNoul("returning_student_required", 0.9), policy())).toMatch(/return to school/);
+    expect(policyRefuses(withNoul("returning_student_required", 0.2), policy())).toBeNull();
     // An empty list is no restriction.
     expect(policyRefuses(job({ tier: "us", level: "new_grad", ats: "workday" }), policy())).toBeNull();
   });

@@ -43,6 +43,21 @@ describe("the claim check on a written answer", () => {
     expect(r.holds).toBe(true);
     expect(r.why.join(" ")).toMatch(/is not in the profile/);
   });
+  it("shows JEV the posting and tells it facts about the employer come from there, and facts about the candidate from the profile", async () => {
+    let state: { posting?: string; candidate_facts?: unknown } = {};
+    let asked = "";
+    const spy = { decide: async (s: typeof state, questions: Record<string, { instructions: string }>) => {
+      state = s;
+      asked = Object.values(questions)[0]?.instructions ?? "";
+      return Object.fromEntries(Object.keys(questions).map((k) => [k, { type: "noul", noul: 0.1, legend: {} }]));
+    } } as unknown as JevClient;
+    const r = await checkWrittenAnswer(spy, profile, { ...job, description: "Acme builds tools for logistics teams and trains models on routing data." }, q, "Acme trains models on routing data for logistics teams, and I built Example App as the only engineer.");
+    expect(r.holds).toBe(false);
+    expect(state.posting).toContain("trains models on routing data");
+    expect(state.candidate_facts).toBeDefined();
+    expect(asked).toMatch(/employer.*must be in the posting/);
+    expect(asked).toMatch(/candidate.*must be in the candidate_facts/);
+  });
   it("holds an answer it could not check, and checks the code part alone when there is no JEV", async () => {
     expect((await checkWrittenAnswer(jev(new Error("network down")), profile, job, q, clean)).holds).toBe(true);
     expect(await checkWrittenAnswer(undefined, profile, job, q, clean)).toEqual({ holds: false, why: [] });

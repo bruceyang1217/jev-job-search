@@ -696,6 +696,8 @@ export const CLAIMS = {
   minSentenceWords: 4,
 } as const;
 
+  /** The most of the posting JEV is shown, to tell what the employer does from what the candidate did. */
+  postingChars: 6000,
 /** The answer memory: what the writer already answered, reused instead of asked again. */
 export const MEMORY = {
   enabled: true,

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ProfileSchema } from "../src/profile/schema.js";
-import { machineTells, Tailored, resumeMarkdown, trimOnce, unsupportedClaims } from "../src/documents/tailor.js";
+import { machineTells, Tailored, resumeMarkdown, textClaims, trimOnce, unsupportedClaims } from "../src/documents/tailor.js";
 import { coverHtml, escapeHtml, pdfPages, resumeHtml } from "../src/documents/render.js";
 import { fileBoxWants } from "../src/forms/mapForm.js";
 
@@ -45,6 +45,13 @@ describe("the truth gate on a tailored draft", () => {
     t.summary = `Wrote ${first.bullets[0]} Reached 18,000+ people.`;
     const rich = { ...profile, facts: [...profile.facts, "Reached 18,000 people with it."] };
     expect(unsupportedClaims(t, rich, "Acme Robotics warehouse robots")).toEqual([]);
+  });
+  it("checks each part of a hyphenated word: a name from the profile passes with an ordinary word, a name it lacks is named", () => {
+    const known = profile.skills.frameworks[0]!;
+    expect(textClaims(`I built a ${known}-backed service for the team.`, profile, "")).toEqual([]);
+    expect(textClaims(`I built a ${known}-based and Kubernetes-native service.`, profile, "")).toEqual(["Kubernetes"]);
+    expect(textClaims("I built a Kubernetes-backed service for the team.", profile, "")).toEqual(["Kubernetes"]);
+    expect(textClaims("I built a Kubernetes-backed service for the team.", profile, "Kubernetes")).toEqual([]);
   });
   it("refuses a skill the profile does not list", () => {
     const t = draft();

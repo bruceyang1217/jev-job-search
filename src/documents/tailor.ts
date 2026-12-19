@@ -155,9 +155,13 @@ function claimChecker(profile: Profile, posting: string) {
       const words = s.split(/\s+/);
       words.forEach((raw, i) => {
         const w = raw.replace(/^[("'\[]+|[)"',.:;!?\]]+$/g, "");
-        if (!/^[A-Z][A-Za-z0-9+#.-]{1,}$/.test(w) || i === 0 || plain.has(w.toLowerCase())) return;
-        if (known(w.toLowerCase(), allowPosting)) return;
-        bad.add(w);
+        if (i === 0) return;
+        // "PostgreSQL-backed" is two words: the name is checked against the profile, and "backed" is an ordinary word.
+        for (const part of w.split("-")) {
+          if (!/^[A-Z][A-Za-z0-9+#.]{1,}$/.test(part) || plain.has(part.toLowerCase())) continue;
+          if (known(part.toLowerCase(), allowPosting)) continue;
+          bad.add(part);
+        }
       });
     }
   };

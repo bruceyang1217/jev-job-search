@@ -242,7 +242,7 @@ export function truthFor(category: Category, label: string, profile: Profile, jo
 }
 
 /** A question that asks whether the person may work for any employer, not for the one they work for now. */
-const ANY_EMPLOYER = /\b(?:for|with|at) any (?:employer|company|organi[sz]ation)\b|\bany employer\b|not (?:tied|limited) to (?:a|one|your) (?:specific |single )?employer/i;
+const ANY_EMPLOYER = /\b(?:for|with|at) any (?:employer|company|organi[sz]ation)\b|\bany employer\b|\bwithout (?:any )?(?:work |employment |employer )?restrictions?\b|\bunrestricted\b|not (?:tied|limited) to (?:a|one|your) (?:specific |single )?employer/i;
 
 /** True when the person's standing answers say the tool may accept agreements for them. */
 export const approvesAgreements = (profile: Profile): boolean => profile.answers.some((a) => /agreement|acknowledg|terms|attestation/i.test(a.question) && /\b(i agree|tick)\b/i.test(a.answer));

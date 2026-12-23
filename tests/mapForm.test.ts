@@ -499,6 +499,12 @@ describe("authorization that belongs to one employer", () => {
     expect(gateAnswer(generic, "Yes", cpt, us)).toBeNull();
     expect(gateAnswer(generic, "No", cpt, us)).toMatch(/does not match the profile/);
   });
+  it("reads \"without restriction\" as the any-employer question", () => {
+    const unrestricted = field({ kind: "select", label: "Are you legally authorized to work in the United States without restriction?", required: true });
+    expect(gateAnswer(unrestricted, "Yes", cpt, us)).toMatch(/does not match the profile/);
+    expect(gateAnswer(unrestricted, "No", cpt, us)).toBeNull();
+    expect(gateAnswer(unrestricted, "Yes", noCpt, us)).toBeNull();
+  });
   it("leaves the any-employer question as it was when the profile says nothing about it", () => {
     expect(gateAnswer(anyEmployer, "Yes", noCpt, us)).toBeNull();
   });

@@ -79,15 +79,22 @@ export const PATHS = {
   browserScripts: path.join(ROOT, "src", "forms"),
 } as const;
 
-/** Loads KEY=value lines from .env into process.env without overriding existing values. */
-export function loadEnv(file = path.join(ROOT, ".env")): void {
+/**
+ * Loads KEY=value lines from .env into process.env without overriding existing values. The first
+ * line for a key wins, so a key on two lines is said out loud: by name and line number, never by value.
+ */
+export function loadEnv(file = path.join(ROOT, ".env"), warn: (message: string) => void = (m) => console.error(m)): void {
   if (!existsSync(file)) return;
-  for (const raw of readFileSync(file, "utf8").split(/\r?\n/)) {
+  const seen = new Map<string, number>();
+  for (const [index, raw] of readFileSync(file, "utf8").split(/\r?\n/).entries()) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const eq = line.indexOf("=");
     if (eq < 0) continue;
     const key = line.slice(0, eq).trim();
+    const first = seen.get(key);
+    if (first !== undefined) warn(`.env has ${key} on line ${first} and again on line ${index + 1}. The first one is used. Remove the other.`);
+    else seen.set(key, index + 1);
     let value = line.slice(eq + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
